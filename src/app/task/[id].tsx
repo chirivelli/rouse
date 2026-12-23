@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -13,75 +13,103 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { SnoozePicker } from '../../components/SnoozePicker';
+import { Checkbox } from '../../components/Checkbox';
+import { CircleButton, Screen } from '../../components/Chrome';
+import { DateTimePicker } from '../../components/DateTimePicker';
 import { useTasks } from '../../store/taskStore';
-import { colors, fonts, radii } from '../../theme/tokens';
-import type { AlertMode } from '../../types/task';
-import { formatDueLabel, parseSmartTime } from '../../utils/smartTimeParser';
+import { blueGradient, depth, type Palette, usePalette } from '../../theme/theme';
+import { INITIAL_TASK_SNOOZE_MINUTES, type AlertMode } from '../../types/task';
 
-export default function TaskDetailModal() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  const { tasks, updateTask, deleteTask, snoozeTask } = useTasks();
+export default function TaskDetailScreen() {
+  const { id, action } = useLocalSearchParams<{ id: string; action?: string }>();
+  const p = usePalette();
+  const s = useMemo(() => makeStyles(p), [p]);
+  const {
+    tasks,
+    areas,
+    projects,
+    loaded,
+    updateTask,
+    deleteTask,
+    toggleComplete,
+    snoozeTask,
+  } = useTasks();
 
   const task = useMemo(() => tasks.find((t) => t.id === id), [tasks, id]);
 
   const [title, setTitle] = useState(task?.title ?? '');
   const [notes, setNotes] = useState(task?.notes ?? '');
-  const [dueAt, setDueAt] = useState<number | undefined>(task?.dueAt);
+  const [dueAt, setDueAt] = useState<number | undefined>(
+    task?.snoozedUntil ?? task?.dueAt ?? (action === 'reschedule' ? Date.now() : undefined)
+  );
   const [alertMode, setAlertMode] = useState<AlertMode>(
-    task?.alertMode ?? 'alarm'
+    task?.alertMode === 'alarm' ? 'alarm' : 'notification'
   );
   const [snoozeMinutes, setSnoozeMinutes] = useState<number>(
-    task?.snoozeMinutes ?? 9
+    task?.snoozeMinutes ?? INITIAL_TASK_SNOOZE_MINUTES
   );
-  const [timePhraseInput, setTimePhraseInput] = useState('');
+  const [projectId, setProjectId] = useState<string | undefined>(task?.projectId);
+  const [areaId, setAreaId] = useState<string | undefined>(task?.areaId);
 
-  const phrasePreview = useMemo(() => {
-    if (!timePhraseInput.trim()) return null;
-    return parseSmartTime(timePhraseInput);
-  }, [timePhraseInput]);
+  const hydratedId = useRef<string | null>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const dateSectionY = useRef<number>(0);
+  const didAutoScroll = useRef(false);
 
-  if (!task) {
-    return (
-      <SafeAreaView style={styles.safe}>
-        <View style={styles.missingWrap}>
-          <Text style={styles.missingText}>Task not found.</Text>
-          <Pressable onPress={() => router.back()} style={styles.saveBtn}>
-            <Text style={styles.saveBtnText}>Close</Text>
-          </Pressable>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
-  const applyQuickOffset = (minutesFromNow: number) => {
-    void Haptics.selectionAsync();
-    const target = new Date(Date.now() + minutesFromNow * 60 * 1000);
-    target.setSeconds(0, 0);
-    setDueAt(target.getTime());
-    if (alertMode === 'none') setAlertMode('alarm');
-  };
-
-  const applyTomorrowMorning = () => {
-    void Haptics.selectionAsync();
-    const d = new Date();
-    d.setDate(d.getDate() + 1);
-    d.setHours(9, 0, 0, 0);
-    setDueAt(d.getTime());
-    if (alertMode === 'none') setAlertMode('alarm');
-  };
-
-  const applyPhrase = () => {
-    if (!phrasePreview) return;
-    void Haptics.selectionAsync();
-    setDueAt(phrasePreview.dueAt);
-    if (phrasePreview.detectedSnoozeMinutes) {
-      setSnoozeMinutes(phrasePreview.detectedSnoozeMinutes);
+  useEffect(() => {
+    if (task && hydratedId.current !== task.id) {
+      hydratedId.current = task.id;
+      setTitle(task.title);
+      setNotes(task.notes ?? '');
+      setDueAt(
+        task.snoozedUntil ?? task.dueAt ?? (action === 'reschedule' ? Date.now() : undefined)
+      );
+      setAlertMode(task.alertMode === 'alarm' ? 'alarm' : 'notification');
+      setSnoozeMinutes(task.snoozeMinutes);
+      setProjectId(task.projectId);
+      setAreaId(task.areaId);
     }
-    if (alertMode === 'none') setAlertMode('alarm');
-    setTimePhraseInput('');
+  }, [task, action]);
+
+  const scrollToDateSection = () => {
+    if (action === 'reschedule' && !didAutoScroll.current && dateSectionY.current > 0) {
+      didAutoScroll.current = true;
+      setTimeout(() => {
+        scrollRef.current?.scrollTo({
+          y: Math.max(0, dateSectionY.current - 12),
+          animated: true,
+        });
+      }, 120);
+    }
+  };
+
+  const handledComplete = useRef(false);
+  useEffect(() => {
+    if (!loaded) return;
+    if (!task) {
+      if (router.canGoBack()) router.back();
+      else router.replace('/');
+      return;
+    }
+
+    if (action === 'complete' && !handledComplete.current) {
+      handledComplete.current = true;
+      void (async () => {
+        if (!task.completed) {
+          await toggleComplete(task.id);
+        }
+        if (router.canGoBack()) router.back();
+        else router.replace('/');
+      })();
+    }
+  }, [loaded, task, action, toggleComplete]);
+
+  if (!task || action === 'complete') return null;
+
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/');
   };
 
   const handleSave = async () => {
@@ -92,504 +120,318 @@ export default function TaskDetailModal() {
       dueAt,
       alertMode: dueAt ? alertMode : 'none',
       snoozeMinutes,
+      projectId,
+      areaId,
     });
-    router.back();
+    goBack();
   };
 
   const handleSnoozeNow = async () => {
     await snoozeTask(task.id, snoozeMinutes);
-    router.back();
+    goBack();
   };
 
   const handleDelete = () => {
-    Alert.alert('Delete task', 'This also cancels any scheduled alarm.', [
+    Alert.alert('Delete this to-do?', 'Any alarm set for it is cancelled too.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
           await deleteTask(task.id);
-          router.back();
+          goBack();
         },
       },
     ]);
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+    <Screen fab={false} avoidKeyboard={false}>
       <KeyboardAvoidingView
-        style={styles.flex}
+        style={s.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        {/* Top Modal Bar */}
-        <View style={styles.topBar}>
-          <Pressable onPress={() => router.back()} hitSlop={10}>
-            <Text style={styles.cancelText}>Cancel</Text>
-          </Pressable>
-          <Text style={styles.modalTitle}>Edit task</Text>
+        <View style={s.topBar}>
+          <CircleButton icon="chevron-back" label="Back" onPress={goBack} />
+          <Text style={s.navTitle}>Details</Text>
           <Pressable
             onPress={() => void handleSave()}
             disabled={!title.trim()}
-            hitSlop={10}
+            style={({ pressed }) => [
+              s.saveBtn,
+              {
+                backgroundImage: blueGradient(p),
+                boxShadow: title.trim() ? depth(p).pill : undefined,
+                opacity: title.trim() ? (pressed ? 0.8 : 1) : 0.45,
+              },
+            ]}
           >
-            <Text
-              style={[
-                styles.saveLink,
-                !title.trim() && { color: colors.hairlineStrong },
-              ]}
-            >
-              Save
-            </Text>
+            <Text style={s.saveText}>Save</Text>
           </Pressable>
         </View>
 
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          ref={scrollRef}
+          contentContainerStyle={s.scroll}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
-          {/* Title & Notes */}
-          <View style={styles.panel}>
-            <TextInput
-              value={title}
-              onChangeText={setTitle}
-              placeholder="Task title"
-              placeholderTextColor={colors.muted}
-              style={styles.titleInput}
-            />
-            <View style={styles.innerDivider} />
-            <TextInput
-              value={notes}
-              onChangeText={setNotes}
-              placeholder="Notes"
-              placeholderTextColor={colors.muted}
-              multiline
-              style={styles.notesInput}
-            />
-          </View>
-
-          {/* Schedule & Smart Time Input */}
-          <View style={styles.section}>
-            <Text style={styles.sectionHeading}>Schedule</Text>
-            <View style={styles.panel}>
-              <View style={styles.currentDueRow}>
-                <View style={styles.dueLeft}>
-                  <Ionicons
-                    name="time-outline"
-                    size={18}
-                    color={dueAt ? colors.cobalt : colors.muted}
+          {/* Grouped Title & Notes Card */}
+          <View style={s.section}>
+            <View style={s.groupCard}>
+              <View style={s.titleRow}>
+                <View style={s.checkSlot}>
+                  <Checkbox
+                    checked={task.completed}
+                    onPress={() => void toggleComplete(task.id)}
+                    label="Complete to-do"
                   />
-                  <Text
-                    style={[
-                      styles.dueValue,
-                      !dueAt && { color: colors.muted },
-                    ]}
-                  >
-                    {dueAt ? formatDueLabel(dueAt) : 'No time set'}
-                  </Text>
                 </View>
-                {dueAt && (
-                  <Pressable
-                    onPress={() => setDueAt(undefined)}
-                    hitSlop={8}
-                  >
-                    <Text style={styles.clearText}>Clear</Text>
-                  </Pressable>
-                )}
-              </View>
-
-              {/* Smart natural-language reschedule input */}
-              <View style={styles.phraseRow}>
                 <TextInput
-                  value={timePhraseInput}
-                  onChangeText={setTimePhraseInput}
-                  onSubmitEditing={applyPhrase}
-                  placeholder='Type a time, e.g. "in 25m" or "Fri 8:30am"'
-                  placeholderTextColor={colors.muted}
-                  style={styles.phraseInput}
-                  returnKeyType="done"
+                  value={title}
+                  onChangeText={setTitle}
+                  placeholder="To-Do"
+                  placeholderTextColor={p.inkTertiary}
+                  multiline
+                  style={s.titleInput}
                 />
-                {phrasePreview && (
-                  <Pressable onPress={applyPhrase} style={styles.applyBtn}>
-                    <Text style={styles.applyBtnText}>
-                      {formatDueLabel(phrasePreview.dueAt)}
-                    </Text>
-                  </Pressable>
-                )}
               </View>
-
-              {/* Quick Time Presets */}
-              <View style={styles.quickRow}>
-                <Pressable
-                  onPress={() => applyQuickOffset(15)}
-                  style={styles.quickChip}
-                >
-                  <Text style={styles.quickChipText}>In 15m</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => applyQuickOffset(60)}
-                  style={styles.quickChip}
-                >
-                  <Text style={styles.quickChipText}>In 1h</Text>
-                </Pressable>
-                <Pressable
-                  onPress={applyTomorrowMorning}
-                  style={styles.quickChip}
-                >
-                  <Text style={styles.quickChipText}>Tomorrow 9 AM</Text>
-                </Pressable>
-              </View>
+              <View style={s.cardDivider} />
+              <TextInput
+                value={notes}
+                onChangeText={setNotes}
+                placeholder="Notes"
+                placeholderTextColor={p.inkTertiary}
+                multiline
+                style={s.notesInput}
+              />
             </View>
           </View>
 
-          {/* Alert Style */}
-          <View style={styles.section}>
-            <Text style={styles.sectionHeading}>Alert type</Text>
-            <View style={styles.panel}>
-              <View style={styles.modeSegmented}>
-                {(
-                  [
-                    { key: 'alarm', label: 'Alarm', icon: 'alarm' },
-                    {
-                      key: 'notification',
-                      label: 'Notification',
-                      icon: 'notifications',
-                    },
-                    {
-                      key: 'none',
-                      label: 'Silent',
-                      icon: 'notifications-off-outline',
-                    },
-                  ] as const
-                ).map((item) => {
-                  const active = alertMode === item.key;
-                  return (
-                    <Pressable
-                      key={item.key}
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        setAlertMode(item.key);
-                      }}
-                      style={[
-                        styles.segmentBtn,
-                        active &&
-                          (item.key === 'alarm'
-                            ? styles.segmentAlarm
-                            : item.key === 'notification'
-                              ? styles.segmentNotify
-                              : styles.segmentNeutral),
-                      ]}
-                    >
-                      <Ionicons
-                        name={item.icon}
-                        size={15}
-                        color={
-                          active
-                            ? item.key === 'alarm'
-                              ? colors.amberInk
-                              : item.key === 'notification'
-                                ? colors.cobalt
-                                : colors.ink
-                            : colors.muted
-                        }
-                      />
-                      <Text
-                        style={[
-                          styles.segmentText,
-                          active && {
-                            color:
-                              item.key === 'alarm'
-                                ? colors.amberInk
-                                : item.key === 'notification'
-                                  ? colors.cobalt
-                                  : colors.ink,
-                            fontFamily: fonts.semibold,
-                          },
-                        ]}
-                      >
-                        {item.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+          {/* Native iOS Date & Time + Alarm + Snooze Grouped Card */}
+          <View
+            style={s.section}
+            onLayout={(e) => {
+              dateSectionY.current = e.nativeEvent.layout.y;
+              scrollToDateSection();
+            }}
+          >
+            <Text style={s.sectionLabel}>
+              {action === 'reschedule' ? 'Reschedule · Date & Time' : 'Date & Time'}
+            </Text>
+            <DateTimePicker
+              dueAt={dueAt}
+              onChangeDueAt={setDueAt}
+              alertMode={alertMode}
+              onChangeAlertMode={setAlertMode}
+              snoozeMinutes={snoozeMinutes}
+              onChangeSnoozeMinutes={setSnoozeMinutes}
+              onSnoozeNow={dueAt ? () => void handleSnoozeNow() : undefined}
+              initialOpen={action === 'reschedule' ? 'time' : 'none'}
+            />
+          </View>
+
+          {/* Project / Area Assignment */}
+          <View style={s.section}>
+            <Text style={s.sectionLabel}>List</Text>
+            <View style={[s.groupCard, s.chipsCard]}>
+              <ListPill
+                icon="file-tray-outline"
+                label="Inbox"
+                active={!projectId && !areaId}
+                onPress={() => {
+                  setProjectId(undefined);
+                  setAreaId(undefined);
+                }}
+              />
+              {projects
+                .filter((pr) => !pr.completed)
+                .map((pr) => (
+                  <ListPill
+                    key={pr.id}
+                    icon="ellipse-outline"
+                    label={pr.name}
+                    active={projectId === pr.id}
+                    onPress={() => {
+                      setProjectId(pr.id);
+                      setAreaId(pr.areaId);
+                    }}
+                  />
+                ))}
+              {areas.map((ar) => (
+                <ListPill
+                  key={ar.id}
+                  icon="cube-outline"
+                  label={ar.name}
+                  active={!projectId && areaId === ar.id}
+                  onPress={() => {
+                    setProjectId(undefined);
+                    setAreaId(ar.id);
+                  }}
+                />
+              ))}
             </View>
           </View>
 
-          {/* Custom Snooze Duration */}
-          {alertMode !== 'none' && (
-            <View style={styles.section}>
-              <Text style={styles.sectionHeading}>Snooze duration</Text>
-              <View style={styles.panel}>
-                <SnoozePicker
-                  value={snoozeMinutes}
-                  onChange={setSnoozeMinutes}
-                />
-              </View>
-            </View>
-          )}
-
-          {/* Actions */}
-          <View style={styles.actionsWrap}>
-            {dueAt && alertMode !== 'none' && (
-              <Pressable
-                onPress={() => void handleSnoozeNow()}
-                style={({ pressed }) => [
-                  styles.snoozeNowBtn,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Ionicons name="alarm-outline" size={16} color={colors.amberInk} />
-                <Text style={styles.snoozeNowText}>
-                  Snooze now for {snoozeMinutes} min
-                </Text>
-              </Pressable>
-            )}
-
+          {/* Delete */}
+          <View style={s.section}>
             <Pressable
               onPress={handleDelete}
-              style={({ pressed }) => [
-                styles.deleteBtn,
-                pressed && styles.pressed,
-              ]}
+              style={({ pressed }) => [s.deleteCard, pressed && { opacity: 0.7 }]}
             >
-              <Text style={styles.deleteBtnText}>Delete task</Text>
+              <Ionicons name="trash-outline" size={17} color={p.danger} />
+              <Text style={s.deleteText}>Delete To-Do</Text>
             </Pressable>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
-const styles = StyleSheet.create({
-  safe: {
-    flex: 1,
-    backgroundColor: colors.canvas,
-  },
-  flex: {
-    flex: 1,
-  },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    backgroundColor: colors.surface,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.hairline,
-  },
-  cancelText: {
-    fontFamily: fonts.regular,
-    fontSize: 16,
-    color: colors.muted,
-  },
-  modalTitle: {
-    fontFamily: fonts.semibold,
-    fontSize: 16,
-    color: colors.ink,
-  },
-  saveLink: {
-    fontFamily: fonts.semibold,
-    fontSize: 16,
-    color: colors.cobalt,
-  },
-  scrollContent: {
-    paddingVertical: 20,
-    gap: 22,
-  },
-  section: {
-    gap: 8,
-  },
-  sectionHeading: {
-    fontFamily: fonts.semibold,
-    fontSize: 14,
-    color: colors.muted,
-    paddingHorizontal: 20,
-  },
-  panel: {
-    backgroundColor: colors.surface,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.hairline,
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    gap: 12,
-  },
-  titleInput: {
-    fontFamily: fonts.semibold,
-    fontSize: 18,
-    color: colors.ink,
-    paddingVertical: 4,
-  },
-  innerDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: colors.hairline,
-  },
-  notesInput: {
-    fontFamily: fonts.regular,
-    fontSize: 15,
-    color: colors.inkSecondary,
-    minHeight: 56,
-    textAlignVertical: 'top',
-  },
-  currentDueRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  dueLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  dueValue: {
-    fontFamily: fonts.semibold,
-    fontSize: 15,
-    color: colors.ink,
-    fontVariant: ['tabular-nums'],
-  },
-  clearText: {
-    fontFamily: fonts.medium,
-    fontSize: 14,
-    color: colors.danger,
-  },
-  phraseRow: {
-    gap: 8,
-  },
-  phraseInput: {
-    fontFamily: fonts.regular,
-    fontSize: 14,
-    color: colors.ink,
-    backgroundColor: colors.canvas,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-    borderRadius: radii.sm,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-  },
-  applyBtn: {
-    alignSelf: 'flex-start',
-    backgroundColor: colors.cobaltSoft,
-    borderWidth: 1,
-    borderColor: colors.cobaltBorder,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: radii.pill,
-  },
-  applyBtnText: {
-    fontFamily: fonts.semibold,
-    fontSize: 13,
-    color: colors.cobalt,
-  },
-  quickRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  quickChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: radii.pill,
-    backgroundColor: colors.canvas,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-  },
-  quickChipText: {
-    fontFamily: fonts.medium,
-    fontSize: 13,
-    color: colors.inkSecondary,
-  },
-  modeSegmented: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  segmentBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-    backgroundColor: colors.canvas,
-  },
-  segmentAlarm: {
-    backgroundColor: colors.amberSoft,
-    borderColor: colors.amber,
-  },
-  segmentNotify: {
-    backgroundColor: colors.cobaltSoft,
-    borderColor: colors.cobalt,
-  },
-  segmentNeutral: {
-    backgroundColor: colors.surfaceSubtle,
-    borderColor: colors.hairlineStrong,
-  },
-  segmentText: {
-    fontFamily: fonts.medium,
-    fontSize: 13,
-    color: colors.muted,
-  },
-  actionsWrap: {
-    paddingHorizontal: 20,
-    gap: 10,
-  },
-  snoozeNowBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: colors.amberSoft,
-    borderWidth: 1,
-    borderColor: colors.amberBorder,
-    paddingVertical: 13,
-    borderRadius: radii.md,
-  },
-  snoozeNowText: {
-    fontFamily: fonts.semibold,
-    fontSize: 15,
-    color: colors.amberInk,
-  },
-  deleteBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-    paddingVertical: 13,
-    borderRadius: radii.md,
-  },
-  deleteBtnText: {
-    fontFamily: fonts.semibold,
-    fontSize: 15,
-    color: colors.danger,
-  },
-  missingWrap: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 16,
-  },
-  missingText: {
-    fontFamily: fonts.medium,
-    fontSize: 16,
-    color: colors.muted,
-  },
-  saveBtn: {
-    backgroundColor: colors.cobalt,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    borderRadius: radii.sm,
-  },
-  saveBtnText: {
-    fontFamily: fonts.semibold,
-    fontSize: 15,
-    color: colors.surface,
-  },
-  pressed: {
-    opacity: 0.72,
-  },
-});
+function ListPill({
+  icon,
+  label,
+  active,
+  onPress,
+}: {
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  active: boolean;
+  onPress: () => void;
+}) {
+  const p = usePalette();
+  return (
+    <Pressable
+      onPress={() => {
+        void Haptics.selectionAsync();
+        onPress();
+      }}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        paddingHorizontal: 11,
+        paddingVertical: 7,
+        borderRadius: 999,
+        backgroundColor: active ? p.blueSoft : p.sunken,
+        borderWidth: 1,
+        borderColor: active ? p.blue : 'transparent',
+      }}
+    >
+      <Ionicons name={icon} size={14} color={active ? p.blue : p.inkSecondary} />
+      <Text
+        style={{
+          fontSize: 14,
+          fontWeight: active ? '700' : '500',
+          color: active ? p.blue : p.inkSecondary,
+        }}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function makeStyles(p: Palette) {
+  return StyleSheet.create({
+    flex: { flex: 1 },
+    topBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 16,
+      paddingTop: 6,
+      paddingBottom: 8,
+    },
+    navTitle: {
+      fontSize: 17,
+      fontWeight: '600',
+      color: p.ink,
+    },
+    saveBtn: {
+      paddingHorizontal: 20,
+      paddingVertical: 8,
+      borderRadius: 999,
+      backgroundColor: p.blue,
+    },
+    saveText: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: '#FFFFFF',
+    },
+    scroll: {
+      paddingHorizontal: 16,
+      paddingTop: 12,
+      paddingBottom: 60,
+      gap: 22,
+    },
+    section: {
+      gap: 8,
+    },
+    sectionLabel: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: p.inkSecondary,
+      paddingHorizontal: 8,
+    },
+    groupCard: {
+      backgroundColor: p.card,
+      borderRadius: 16,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: p.hairline,
+      overflow: 'hidden',
+    },
+    titleRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 12,
+      paddingHorizontal: 16,
+      paddingVertical: 14,
+    },
+    checkSlot: { paddingTop: 2 },
+    titleInput: {
+      flex: 1,
+      fontSize: 18,
+      lineHeight: 23,
+      fontWeight: '600',
+      color: p.ink,
+      padding: 0,
+    },
+    cardDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: p.hairline,
+      marginLeft: 48,
+    },
+    notesInput: {
+      fontSize: 15,
+      lineHeight: 21,
+      color: p.inkSecondary,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      minHeight: 56,
+    },
+    chipsCard: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      padding: 14,
+    },
+    deleteCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 7,
+      paddingVertical: 14,
+      borderRadius: 16,
+      backgroundColor: p.card,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: p.hairline,
+    },
+    deleteText: {
+      fontSize: 16,
+      fontWeight: '600',
+      color: p.danger,
+    },
+  });
+}
