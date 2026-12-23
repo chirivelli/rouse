@@ -1,13 +1,19 @@
+export interface HighlightSpan {
+  start: number;
+  end: number;
+  kind: 'time';
+}
+
 export interface SmartTimeMatch {
   dueAt: number;
   cleanTitle: string;
   matchedText: string;
   matchStart: number;
   matchEnd: number;
+  highlightSpans: HighlightSpan[];
   hasExplicitTime: boolean;
   isRelative: boolean;
   relativeLabel?: string;
-  detectedSnoozeMinutes?: number;
 }
 
 const WEEKDAYS: Record<string, number> = {
@@ -66,6 +72,7 @@ interface Span {
 interface ParsedClock {
   hour: number;
   minute: number;
+  ambiguousMeridiem?: boolean;
   span: Span;
 }
 
@@ -90,59 +97,129 @@ function removeSpans(input: string, spans: Span[]): string {
     .trim();
 }
 
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 0 || month > 11 || day < 1 || day > 31) return false;
+  const d = new Date(year, month, day);
+  return d.getFullYear() === year && d.getMonth() === month && d.getDate() === day;
+}
+
+function prefersDayFirst(): boolean {
+  try {
+    const parts = new Intl.DateTimeFormat(undefined, {
+      day: 'numeric',
+      month: 'numeric',
+    }).formatToParts(new Date(2026, 11, 23));
+    const dayIdx = parts.findIndex((p) => p.type === 'day');
+    const monthIdx = parts.findIndex((p) => p.type === 'month');
+    if (dayIdx !== -1 && monthIdx !== -1) {
+      return dayIdx < monthIdx;
+    }
+  } catch {
+    // Fallback below
+  }
+  return false;
+}
+
 function parseRelative(input: string, now: Date): SmartTimeMatch | null {
-  // e.g. "in 15m", "in 20 mins", "in 1h 30m", "in 2 hours", "in 1.5 hrs", "in 3 days", "in a week"
-  const compoundRegex =
-    /\bin\s+(?:(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)\s*(?:and\s*)?(?:(\d+)\s*(?:m|min|mins|minute|minutes))?|(\d+)\s*(?:m|min|mins|minute|minutes)|(\d+)\s*(?:d|day|days)|(?:a|1)\s*(week)|(\d+)\s*(?:w|wk|wks|week|weeks))\b/i;
+  // Future: "in 15m", "in 20 mins", "in 1h 30m", "in 2 hours", "in 1.5 hrs", "in an hour"
+  const futureRegex =
+    /\bin\s+(?:(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)\s*(?:and\s*)?(?:(\d+)\s*(?:m|min|mins|minute|minutes))?|(\d+)\s*(?:m|min|mins|minute|minutes)|(?:an?|1)\s*(hour|hr)|(?:a|1)\s*(min|minute))\b/i;
 
-  const match = compoundRegex.exec(input);
-  if (!match) return null;
+  const fMatch = futureRegex.exec(input);
+  if (fMatch) {
+    const full = fMatch[0];
+    const start = fMatch.index;
+    const end = start + full.length;
 
-  const full = match[0];
-  const start = match.index;
-  const end = start + full.length;
+    let addedMs = 0;
+    let relativeLabel = '';
 
-  let addedMs = 0;
-  let relativeLabel = '';
+    if (fMatch[1]) {
+      const hrs = parseFloat(fMatch[1]);
+      const mins = fMatch[2] ? parseInt(fMatch[2], 10) : 0;
+      addedMs = Math.round(hrs * 60 * 60 * 1000) + mins * 60 * 1000;
+      relativeLabel =
+        mins > 0 ? `In ${fMatch[1]}h ${mins}m` : `In ${fMatch[1]}h`;
+    } else if (fMatch[3]) {
+      const mins = parseInt(fMatch[3], 10);
+      addedMs = mins * 60 * 1000;
+      relativeLabel = `In ${mins}m`;
+    } else if (fMatch[4]) {
+      addedMs = 60 * 60 * 1000;
+      relativeLabel = 'In 1h';
+    } else if (fMatch[5]) {
+      addedMs = 60 * 1000;
+      relativeLabel = 'In 1m';
+    }
 
-  if (match[1]) {
-    const hrs = parseFloat(match[1]);
-    const mins = match[2] ? parseInt(match[2], 10) : 0;
-    addedMs = Math.round(hrs * 60 * 60 * 1000) + mins * 60 * 1000;
-    relativeLabel =
-      mins > 0 ? `In ${match[1]}h ${mins}m` : `In ${match[1]}h`;
-  } else if (match[3]) {
-    const mins = parseInt(match[3], 10);
-    addedMs = mins * 60 * 1000;
-    relativeLabel = `In ${mins}m`;
-  } else if (match[4]) {
-    const days = parseInt(match[4], 10);
-    addedMs = days * 24 * 60 * 60 * 1000;
-    relativeLabel = `In ${days}d`;
-  } else if (match[5]) {
-    addedMs = 7 * 24 * 60 * 60 * 1000;
-    relativeLabel = 'In 1 week';
-  } else if (match[6]) {
-    const weeks = parseInt(match[6], 10);
-    addedMs = weeks * 7 * 24 * 60 * 60 * 1000;
-    relativeLabel = `In ${weeks}w`;
+    if (addedMs > 0) {
+      const target = new Date(now.getTime() + addedMs);
+      target.setSeconds(0, 0);
+
+      return {
+        dueAt: target.getTime(),
+        cleanTitle: removeSpans(input, [{ start, end }]),
+        matchedText: full,
+        matchStart: start,
+        matchEnd: end,
+        highlightSpans: [{ start, end, kind: 'time' }],
+        hasExplicitTime: true,
+        isRelative: true,
+        relativeLabel,
+      };
+    }
   }
 
-  if (addedMs <= 0) return null;
+  // Past: "15m ago", "20 mins ago", "1h 30m ago", "2 hours ago", "an hour ago", "a min ago"
+  const pastRegex =
+    /\b(?:(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)\s*(?:and\s*)?(?:(\d+)\s*(?:m|min|mins|minute|minutes))?|(\d+)\s*(?:m|min|mins|minute|minutes)|(?:an?|1)\s*(hour|hr)|(?:a|1)\s*(min|minute))\s+ago\b/i;
 
-  const target = new Date(now.getTime() + addedMs);
-  target.setSeconds(0, 0);
+  const pMatch = pastRegex.exec(input);
+  if (pMatch) {
+    const full = pMatch[0];
+    const start = pMatch.index;
+    const end = start + full.length;
 
-  return {
-    dueAt: target.getTime(),
-    cleanTitle: removeSpans(input, [{ start, end }]),
-    matchedText: full,
-    matchStart: start,
-    matchEnd: end,
-    hasExplicitTime: true,
-    isRelative: true,
-    relativeLabel,
-  };
+    let subMs = 0;
+    let relativeLabel = '';
+
+    if (pMatch[1]) {
+      const hrs = parseFloat(pMatch[1]);
+      const mins = pMatch[2] ? parseInt(pMatch[2], 10) : 0;
+      subMs = Math.round(hrs * 60 * 60 * 1000) + mins * 60 * 1000;
+      relativeLabel =
+        mins > 0 ? `${pMatch[1]}h ${mins}m ago` : `${pMatch[1]}h ago`;
+    } else if (pMatch[3]) {
+      const mins = parseInt(pMatch[3], 10);
+      subMs = mins * 60 * 1000;
+      relativeLabel = `${mins}m ago`;
+    } else if (pMatch[4]) {
+      subMs = 60 * 60 * 1000;
+      relativeLabel = '1h ago';
+    } else if (pMatch[5]) {
+      subMs = 60 * 1000;
+      relativeLabel = '1m ago';
+    }
+
+    if (subMs > 0) {
+      const target = new Date(now.getTime() - subMs);
+      target.setSeconds(0, 0);
+
+      return {
+        dueAt: target.getTime(),
+        cleanTitle: removeSpans(input, [{ start, end }]),
+        matchedText: full,
+        matchStart: start,
+        matchEnd: end,
+        highlightSpans: [{ start, end, kind: 'time' }],
+        hasExplicitTime: true,
+        isRelative: true,
+        relativeLabel,
+      };
+    }
+  }
+
+  return null;
 }
 
 function parseClockTime(input: string): ParsedClock | null {
@@ -163,15 +240,36 @@ function parseClockTime(input: string): ParsedClock | null {
     };
   }
 
-  // 24-hour clock: "at 14:30", "08:00", "21:45"
+  // 24-hour or bare clock without am/pm: "at 14:30", "08:00", "7:14"
   const twentyFourHour =
     /(?:\b(?:at|by)\s+|@\s*)?\b([01]?\d|2[0-3]):([0-5]\d)\b/i;
   const m24 = twentyFourHour.exec(input);
   if (m24) {
+    const rawHour = m24[1];
+    const hour = parseInt(rawHour, 10);
+    const minute = parseInt(m24[2], 10);
+    // Leading zero (e.g. "07:14") or hour >= 13 / hour === 0 is explicit 24h;
+    // bare "1:00"–"12:59" is ambiguous between AM and PM.
+    const ambiguousMeridiem =
+      !rawHour.startsWith('0') && hour >= 1 && hour <= 12;
     return {
-      hour: parseInt(m24[1], 10),
-      minute: parseInt(m24[2], 10),
+      hour,
+      minute,
+      ambiguousMeridiem,
       span: { start: m24.index, end: m24.index + m24[0].length },
+    };
+  }
+
+  // Bare hour with explicit preposition: "at 7", "@ 8", "by 5"
+  const bareHour =
+    /(?:\b(?:at|by)\s+|@\s*)(1[0-2]|[1-9])\b(?!\s*(?:m|min|mins|h|hr|hrs|d|w|:|\/|-))/i;
+  const mBare = bareHour.exec(input);
+  if (mBare) {
+    return {
+      hour: parseInt(mBare[1], 10),
+      minute: 0,
+      ambiguousMeridiem: true,
+      span: { start: mBare.index, end: mBare.index + mBare[0].length },
     };
   }
 
@@ -199,13 +297,15 @@ function parseClockTime(input: string): ParsedClock | null {
 }
 
 function parseDateExpression(input: string, now: Date): ParsedDate | null {
-  // "today", "tomorrow", "tmr", "tmrw"
-  const relativeDay = /\b(?:on\s+)?(today|tomorrow|tmrw|tmr)\b/i;
+  // "yesterday", "yday", "today", "tomorrow", "tmr", "tmrw"
+  const relativeDay = /\b(?:on\s+)?(yesterday|yday|today|tomorrow|tmrw|tmr)\b/i;
   const mRel = relativeDay.exec(input);
   if (mRel) {
     const d = new Date(now);
     const word = mRel[1].toLowerCase();
-    if (word !== 'today') {
+    if (word === 'yesterday' || word === 'yday') {
+      d.setDate(d.getDate() - 1);
+    } else if (word !== 'today') {
       d.setDate(d.getDate() + 1);
     }
     return {
@@ -216,22 +316,103 @@ function parseDateExpression(input: string, now: Date): ParsedDate | null {
     };
   }
 
-  // Month + Day: "Dec 28", "December 28th", "on Jan 5"
+  // Relative day/week offsets: "in 3 days", "in a week", "2 days ago", "a week ago", "last week", "next week"
+  const relDayOffset =
+    /\b(?:in\s+(?:(\d+)\s*(?:d|day|days)|(?:a|1)\s*(day)|(\d+)\s*(?:w|wk|wks|week|weeks)|(?:a|1)\s*(week))|(?:(\d+)\s*(?:d|day|days)|(?:a|1)\s*(day)|(\d+)\s*(?:w|wk|wks|week|weeks)|(?:a|1)\s*(week))\s+ago|(last|next)\s+week)\b/i;
+  const mOff = relDayOffset.exec(input);
+  if (mOff) {
+    let deltaDays = 0;
+    if (mOff[1]) deltaDays = parseInt(mOff[1], 10);
+    else if (mOff[2]) deltaDays = 1;
+    else if (mOff[3]) deltaDays = parseInt(mOff[3], 10) * 7;
+    else if (mOff[4]) deltaDays = 7;
+    else if (mOff[5]) deltaDays = -parseInt(mOff[5], 10);
+    else if (mOff[6]) deltaDays = -1;
+    else if (mOff[7]) deltaDays = -parseInt(mOff[7], 10) * 7;
+    else if (mOff[8]) deltaDays = -7;
+    else if (mOff[9]) deltaDays = mOff[9].toLowerCase() === 'last' ? -7 : 7;
+
+    if (deltaDays !== 0) {
+      const d = new Date(now);
+      d.setDate(d.getDate() + deltaDays);
+      return {
+        year: d.getFullYear(),
+        month: d.getMonth(),
+        day: d.getDate(),
+        span: { start: mOff.index, end: mOff.index + mOff[0].length },
+      };
+    }
+  }
+
+  // ISO / Year-first numeric date: "2025-12-20", "2026/01/05"
+  const isoDateRegex = /(?:\bon\s+)?\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/i;
+  const mIso = isoDateRegex.exec(input);
+  if (mIso) {
+    const year = parseInt(mIso[1], 10);
+    const month = parseInt(mIso[2], 10) - 1;
+    const day = parseInt(mIso[3], 10);
+    if (isValidCalendarDate(year, month, day)) {
+      return {
+        year,
+        month,
+        day,
+        span: { start: mIso.index, end: mIso.index + mIso[0].length },
+      };
+    }
+  }
+
+  // Numeric date with year or without year: "20/12/2025", "12/20/25", "20-12-2026", "12/20", "20/12"
+  const numericDateRegex =
+    /(?:\bon\s+)?\b(\d{1,2})([/-])(\d{1,2})(?:\2(\d{2,4}))?\b/i;
+  const mNum = numericDateRegex.exec(input);
+  if (mNum) {
+    const first = parseInt(mNum[1], 10);
+    const second = parseInt(mNum[3], 10);
+    const rawYear = mNum[4];
+    const year = rawYear
+      ? rawYear.length === 2
+        ? 2000 + parseInt(rawYear, 10)
+        : parseInt(rawYear, 10)
+      : now.getFullYear();
+
+    let month: number;
+    let day: number;
+    if (first > 12 && second <= 12) {
+      day = first;
+      month = second - 1;
+    } else if (second > 12 && first <= 12) {
+      month = first - 1;
+      day = second;
+    } else if (prefersDayFirst()) {
+      day = first;
+      month = second - 1;
+    } else {
+      month = first - 1;
+      day = second;
+    }
+
+    if (isValidCalendarDate(year, month, day)) {
+      return {
+        year,
+        month,
+        day,
+        span: { start: mNum.index, end: mNum.index + mNum[0].length },
+      };
+    }
+  }
+
+  // Month + Day (+ optional Year): "Dec 28", "December 28th, 2025", "on Jan 5 2026"
   const monthNames = Object.keys(MONTHS).join('|');
   const monthDayRegex = new RegExp(
-    `(?:\\bon\\s+)?\\b(${monthNames})\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`,
+    `(?:\\bon\\s+)?\\b(${monthNames})\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`,
     'i'
   );
   const mMD = monthDayRegex.exec(input);
   if (mMD) {
     const month = MONTHS[mMD[1].toLowerCase()];
     const day = parseInt(mMD[2], 10);
-    if (day >= 1 && day <= 31) {
-      let year = now.getFullYear();
-      const candidate = new Date(year, month, day, 23, 59, 59);
-      if (candidate.getTime() < now.getTime()) {
-        year += 1;
-      }
+    const year = mMD[3] ? parseInt(mMD[3], 10) : now.getFullYear();
+    if (isValidCalendarDate(year, month, day)) {
       return {
         year,
         month,
@@ -241,21 +422,17 @@ function parseDateExpression(input: string, now: Date): ParsedDate | null {
     }
   }
 
-  // Day + Month: "28 Dec", "5th January"
+  // Day + Month (+ optional Year): "28 Dec", "5th January 2025"
   const dayMonthRegex = new RegExp(
-    `(?:\\bon\\s+)?\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${monthNames})\\b`,
+    `(?:\\bon\\s+)?\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${monthNames})(?:,?\\s+(\\d{4}))?\\b`,
     'i'
   );
   const mDM = dayMonthRegex.exec(input);
   if (mDM) {
     const day = parseInt(mDM[1], 10);
     const month = MONTHS[mDM[2].toLowerCase()];
-    if (day >= 1 && day <= 31) {
-      let year = now.getFullYear();
-      const candidate = new Date(year, month, day, 23, 59, 59);
-      if (candidate.getTime() < now.getTime()) {
-        year += 1;
-      }
+    const year = mDM[3] ? parseInt(mDM[3], 10) : now.getFullYear();
+    if (isValidCalendarDate(year, month, day)) {
       return {
         year,
         month,
@@ -265,10 +442,10 @@ function parseDateExpression(input: string, now: Date): ParsedDate | null {
     }
   }
 
-  // Weekday: "next monday", "this friday", "on wed", "friday"
+  // Weekday: "last monday", "next monday", "this friday", "on wed", "friday"
   const weekdayNames = Object.keys(WEEKDAYS).join('|');
   const weekdayRegex = new RegExp(
-    `(?:\\bon\\s+)?\\b(?:(next|this)\\s+)?(${weekdayNames})\\b`,
+    `(?:\\bon\\s+)?\\b(?:(last|next|this)\\s+)?(${weekdayNames})\\b`,
     'i'
   );
   const mW = weekdayRegex.exec(input);
@@ -276,14 +453,20 @@ function parseDateExpression(input: string, now: Date): ParsedDate | null {
     const modifier = mW[1]?.toLowerCase();
     const targetDow = WEEKDAYS[mW[2].toLowerCase()];
     const currentDow = now.getDay();
-    let delta = (targetDow - currentDow + 7) % 7;
-    if (delta === 0) {
-      delta = modifier === 'this' ? 0 : 7;
-    } else if (modifier === 'next' && delta <= 2) {
-      delta += 7;
-    }
     const d = new Date(now);
-    d.setDate(d.getDate() + delta);
+    if (modifier === 'last') {
+      let delta = (currentDow - targetDow + 7) % 7;
+      if (delta === 0) delta = 7;
+      d.setDate(d.getDate() - delta);
+    } else {
+      let delta = (targetDow - currentDow + 7) % 7;
+      if (delta === 0) {
+        delta = modifier === 'this' ? 0 : 7;
+      } else if (modifier === 'next' && delta <= 2) {
+        delta += 7;
+      }
+      d.setDate(d.getDate() + delta);
+    }
     return {
       year: d.getFullYear(),
       month: d.getMonth(),
@@ -295,18 +478,28 @@ function parseDateExpression(input: string, now: Date): ParsedDate | null {
   return null;
 }
 
-function parseInlineSnooze(input: string): { minutes: number; span: Span } | null {
-  // e.g. "snooze 10m", "snooze 9 mins", "10m snooze"
-  const rx =
-    /\b(?:snooze\s+(\d{1,2})\s*(?:m|min|mins|minutes?)?|(\d{1,2})\s*(?:m|min|mins)\s+snooze)\b/i;
-  const m = rx.exec(input);
-  if (!m) return null;
-  const mins = parseInt(m[1] || m[2], 10);
-  if (Number.isNaN(mins) || mins < 1 || mins > 60) return null;
-  return {
-    minutes: mins,
-    span: { start: m.index, end: m.index + m[0].length },
-  };
+function buildHighlightSpans(
+  input: string,
+  timeSpans: Span[]
+): HighlightSpan[] {
+  const raw: HighlightSpan[] = timeSpans
+    .map((s) => ({ ...s, kind: 'time' as const }))
+    .sort((a, b) => a.start - b.start);
+
+  const merged: HighlightSpan[] = [];
+  for (const span of raw) {
+    const prev = merged[merged.length - 1];
+    if (
+      prev &&
+      span.start >= prev.end &&
+      /^\s*$/.test(input.slice(prev.end, span.start))
+    ) {
+      prev.end = Math.max(prev.end, span.end);
+    } else if (!prev || span.start >= prev.end) {
+      merged.push({ ...span });
+    }
+  }
+  return merged;
 }
 
 export function parseSmartTime(
@@ -315,24 +508,25 @@ export function parseSmartTime(
 ): SmartTimeMatch | null {
   if (!input.trim()) return null;
 
-  const snoozeHit = parseInlineSnooze(input);
-
-  // 1. Try relative time first ("in 15m", "in 2 hours")
+  // 1. Try relative time first ("in 15m", "in 2 hours", "15m ago")
   const rel = parseRelative(input, now);
   if (rel) {
-    if (snoozeHit) {
-      rel.detectedSnoozeMinutes = snoozeHit.minutes;
-      rel.cleanTitle = removeSpans(input, [
-        { start: rel.matchStart, end: rel.matchEnd },
-        snoozeHit.span,
-      ]);
-    }
     return rel;
   }
 
   // 2. Try date + clock time combination
   const datePart = parseDateExpression(input, now);
-  const clockPart = parseClockTime(input);
+  let clockPart = parseClockTime(input);
+
+  // Guard against overlapping spans (e.g. a date token overlapping a bare hour)
+  if (
+    datePart &&
+    clockPart &&
+    clockPart.span.start < datePart.span.end &&
+    datePart.span.start < clockPart.span.end
+  ) {
+    clockPart = null;
+  }
 
   if (!datePart && !clockPart) {
     return null;
@@ -341,30 +535,55 @@ export function parseSmartTime(
   const spans: Span[] = [];
   if (datePart) spans.push(datePart.span);
   if (clockPart) spans.push(clockPart.span);
-  if (snoozeHit) spans.push(snoozeHit.span);
 
-  // Compute combined highlight span for UI
+  // Compute highlight spans (merge adjacent time phrases, keep split phrases separate)
   const timeSpans = [datePart?.span, clockPart?.span].filter(
     (s): s is Span => Boolean(s)
   );
+  const highlightSpans = buildHighlightSpans(input, timeSpans);
   const matchStart = Math.min(...timeSpans.map((s) => s.start));
   const matchEnd = Math.max(...timeSpans.map((s) => s.end));
-  const matchedText = input.slice(matchStart, matchEnd).trim();
+  const matchedText = timeSpans
+    .sort((a, b) => a.start - b.start)
+    .map((s) => input.slice(s.start, s.end).trim())
+    .join(' ');
 
   const target = new Date(now);
   if (datePart) {
     target.setFullYear(datePart.year, datePart.month, datePart.day);
   }
+  const isSameDayAsNow =
+    target.getFullYear() === now.getFullYear() &&
+    target.getMonth() === now.getMonth() &&
+    target.getDate() === now.getDate();
+
   if (clockPart) {
-    target.setHours(clockPart.hour, clockPart.minute, 0, 0);
+    if (clockPart.ambiguousMeridiem && isSameDayAsNow) {
+      const amHour = clockPart.hour % 12;
+      const pmHour = amHour + 12;
+
+      const amDate = new Date(target);
+      amDate.setHours(amHour, clockPart.minute, 0, 0);
+
+      const pmDate = new Date(target);
+      pmDate.setHours(pmHour, clockPart.minute, 0, 0);
+
+      if (amDate.getTime() > now.getTime()) {
+        target.setHours(amHour, clockPart.minute, 0, 0);
+      } else if (pmDate.getTime() > now.getTime()) {
+        // Still upcoming later today (PM)
+        target.setHours(pmHour, clockPart.minute, 0, 0);
+      } else {
+        // Both AM and PM have passed today — keep today (PM, most recent) instead of rolling to tomorrow
+        target.setHours(pmHour, clockPart.minute, 0, 0);
+      }
+    } else {
+      // Explicit AM/PM or 24-hour time — keep exact date (even if in the past today)
+      target.setHours(clockPart.hour, clockPart.minute, 0, 0);
+    }
   } else {
     // Default time when only a date is specified: 9:00 AM
     target.setHours(9, 0, 0, 0);
-  }
-
-  // If user only typed a clock time (e.g. "7am") and that time already passed today, roll to tomorrow
-  if (!datePart && clockPart && target.getTime() <= now.getTime()) {
-    target.setDate(target.getDate() + 1);
   }
 
   return {
@@ -373,9 +592,9 @@ export function parseSmartTime(
     matchedText,
     matchStart,
     matchEnd,
+    highlightSpans,
     hasExplicitTime: Boolean(clockPart),
     isRelative: false,
-    detectedSnoozeMinutes: snoozeHit?.minutes,
   };
 }
 
@@ -414,9 +633,11 @@ export function formatDueLabel(
     const weekday = target.toLocaleDateString([], { weekday: 'short' });
     return `${weekday}, ${timeStr}`;
   }
+  const sameYear = target.getFullYear() === now.getFullYear();
   const dateStr = target.toLocaleDateString([], {
     month: 'short',
     day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
   });
   return `${dateStr}, ${timeStr}`;
 }
