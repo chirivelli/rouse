@@ -50,7 +50,8 @@ export async function initializeAlertSystem(): Promise<void> {
       {
         identifier: ACTION_SNOOZE,
         buttonTitle: 'Snooze',
-        options: { opensAppToForeground: false },
+        // iOS ActivityKit requires the app to be in the foreground to start a Live Activity.
+        options: { opensAppToForeground: true },
       },
       {
         identifier: ACTION_COMPLETE,
@@ -126,7 +127,8 @@ export async function cancelTaskAlerts(task: Pick<TaskItem, 'nativeAlarmId' | 'n
 
 export async function scheduleTaskAlert(
   task: TaskItem,
-  fireTimestampMs?: number
+  fireTimestampMs?: number,
+  listName: string = 'Inbox'
 ): Promise<ScheduleResult> {
   await cancelTaskAlerts(task);
 
@@ -156,6 +158,8 @@ export async function scheduleTaskAlert(
           alarmId,
           task.id,
           task.title,
+          task.notes ?? '',
+          listName,
           targetTime,
           snoozeMinutes
         );

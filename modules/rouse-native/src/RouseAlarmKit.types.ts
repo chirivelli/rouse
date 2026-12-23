@@ -21,6 +21,8 @@ export interface RouseAlarmKitNativeModule {
     alarmId: string,
     taskId: string,
     title: string,
+    notes: string,
+    listName: string,
     timestampMs: number,
     snoozeMinutes: number
   ): Promise<ScheduledNativeAlarm>;
@@ -28,4 +30,14 @@ export interface RouseAlarmKitNativeModule {
   stopAlarm(alarmId: string): Promise<boolean>;
   snoozeAlarm(alarmId: string): Promise<boolean>;
   getScheduledAlarms(): Promise<ScheduledNativeAlarm[]>;
+  startSnoozeLiveActivity(
+    taskId: string,
+    title: string,
+    notes: string,
+    listName: string,
+    snoozedUntilMs: number,
+    snoozeMinutes: number
+  ): Promise<string | null>;
+  endSnoozeLiveActivity(taskId: string): Promise<boolean>;
+  consumePendingCompletedTaskIds(): Promise<string[]>;
 }

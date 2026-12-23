@@ -6,12 +6,13 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.sathwikc.rouse",
       "infoPlist": {
-        "NSAlarmKitUsageDescription": "Rouse uses iOS Alarms to alert you on time for critical tasks with customizable snooze intervals."
+        "NSAlarmKitUsageDescription": "Rouse uses iOS Alarms to alert you on time for critical tasks with customizable snooze intervals.",
+        "NSSupportsLiveActivities": true
       }
     },
     "android": {
@@ -29,7 +30,9 @@
     },
     "plugins": [
       "expo-router",
-      "expo-font"
+      "expo-font",
+      "./plugins/withRouseWidgets",
+      "@react-native-community/datetimepicker"
     ]
   }
 }

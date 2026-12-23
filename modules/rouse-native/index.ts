@@ -53,6 +53,8 @@ export const RouseAlarmKit = {
     alarmId: string,
     taskId: string,
     title: string,
+    notes: string,
+    listName: string,
     timestampMs: number,
     snoozeMinutes: number
   ): Promise<ScheduledNativeAlarm | null> {
@@ -63,6 +65,8 @@ export const RouseAlarmKit = {
       alarmId,
       taskId,
       title,
+      notes,
+      listName,
       timestampMs,
       snoozeMinutes
     );
@@ -107,6 +111,53 @@ export const RouseAlarmKit = {
     }
     try {
       return await nativeModule.getScheduledAlarms();
+    } catch {
+      return [];
+    }
+  },
+
+  async startSnoozeLiveActivity(
+    taskId: string,
+    title: string,
+    notes: string,
+    listName: string,
+    snoozedUntilMs: number,
+    snoozeMinutes: number
+  ): Promise<string | null> {
+    if (!nativeModule) {
+      return null;
+    }
+    try {
+      return await nativeModule.startSnoozeLiveActivity(
+        taskId,
+        title,
+        notes,
+        listName,
+        snoozedUntilMs,
+        snoozeMinutes
+      );
+    } catch {
+      return null;
+    }
+  },
+
+  async endSnoozeLiveActivity(taskId: string): Promise<boolean> {
+    if (!nativeModule) {
+      return false;
+    }
+    try {
+      return await nativeModule.endSnoozeLiveActivity(taskId);
+    } catch {
+      return false;
+    }
+  },
+
+  async consumePendingCompletedTaskIds(): Promise<string[]> {
+    if (!nativeModule) {
+      return [];
+    }
+    try {
+      return await nativeModule.consumePendingCompletedTaskIds();
     } catch {
       return [];
     }

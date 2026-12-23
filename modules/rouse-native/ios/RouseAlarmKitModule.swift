@@ -1,16 +1,10 @@
+import ActivityKit
 import ExpoModulesCore
 import Foundation
 import SwiftUI
 
 #if canImport(AlarmKit)
 import AlarmKit
-
-@available(iOS 26.0, *)
-struct RouseAlarmMetadata: AlarmMetadata {
-  var taskId: String
-  var taskTitle: String
-  var snoozeMinutes: Int
-}
 #endif
 
 public class RouseAlarmKitModule: Module {
@@ -49,6 +43,8 @@ public class RouseAlarmKitModule: Module {
       alarmIdString: String,
       taskId: String,
       title: String,
+      notes: String,
+      listName: String,
       timestampMs: Double,
       snoozeMinutes: Int
     ) async throws -> [String: Any] in
@@ -98,6 +94,8 @@ public class RouseAlarmKitModule: Module {
         let metadata = RouseAlarmMetadata(
           taskId: taskId,
           taskTitle: title,
+          taskNotes: notes,
+          listName: listName,
           snoozeMinutes: clampedSnooze
         )
 
@@ -198,6 +196,71 @@ public class RouseAlarmKitModule: Module {
       }
       #endif
       return []
+    }
+
+    AsyncFunction("startSnoozeLiveActivity") { (
+      taskId: String,
+      title: String,
+      notes: String,
+      listName: String,
+      snoozedUntilMs: Double,
+      snoozeMinutes: Int
+    ) async throws -> String? in
+      if #available(iOS 16.2, *) {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+          return nil
+        }
+
+        let targetDate = Date(timeIntervalSince1970: snoozedUntilMs / 1000.0)
+        let state = RouseSnoozeAttributes.ContentState(
+          snoozedUntil: targetDate,
+          snoozeMinutes: max(1, min(60, snoozeMinutes))
+        )
+        let content = ActivityContent(state: state, staleDate: targetDate)
+
+        // Update existing Live Activity for this task if already active
+        if let existing = Activity<RouseSnoozeAttributes>.activities.first(where: {
+          $0.attributes.taskId == taskId
+        }) {
+          await existing.update(content)
+          return existing.id
+        }
+
+        let attributes = RouseSnoozeAttributes(
+          taskId: taskId,
+          taskTitle: title,
+          taskNotes: notes,
+          listName: listName
+        )
+        let activity = try Activity<RouseSnoozeAttributes>.request(
+          attributes: attributes,
+          content: content,
+          pushType: nil
+        )
+        return activity.id
+      }
+      return nil
+    }
+
+    AsyncFunction("endSnoozeLiveActivity") { (taskId: String) async -> Bool in
+      if #available(iOS 16.2, *) {
+        var ended = false
+        for activity in Activity<RouseSnoozeAttributes>.activities where activity.attributes.taskId == taskId {
+          await activity.end(nil, dismissalPolicy: .immediate)
+          ended = true
+        }
+        return ended
+      }
+      return false
+    }
+
+    AsyncFunction("consumePendingCompletedTaskIds") { () -> [String] in
+      let defaults = UserDefaults.standard
+      let ids = defaults.stringArray(forKey: ROUSE_PENDING_COMPLETED_KEY) ?? []
+      if !ids.isEmpty {
+        defaults.removeObject(forKey: ROUSE_PENDING_COMPLETED_KEY)
+      }
+      return ids
     }
   }
 
