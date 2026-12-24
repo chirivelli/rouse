@@ -2,11 +2,14 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActionSheetIOS,
+  Alert,
+  Animated,
   Keyboard,
   LayoutAnimation,
+  Platform,
   Pressable,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -14,7 +17,7 @@ import {
 
 import { useTasks } from '../store/taskStore';
 import { depth, type Palette, usePalette } from '../theme/theme';
-import type { AlertMode, TaskItem } from '../types/task';
+import type { ChecklistItem, TaskItem } from '../types/task';
 import { effectiveTime, startOfDay } from '../utils/groups';
 import {
   formatDueLabel,
@@ -23,7 +26,7 @@ import {
   type HighlightSpan,
 } from '../utils/smartTimeParser';
 import { Checkbox } from './Checkbox';
-import { useEnsureVisible } from './Chrome';
+import { useDropRowRegistration, useEnsureVisible } from './Chrome';
 
 interface TaskRowProps {
   task: TaskItem;
@@ -35,6 +38,10 @@ interface TaskRowProps {
   showDate?: boolean;
   /** Hide the project/area subtitle (e.g., when already inside that project). */
   hideContext?: boolean;
+}
+
+function makeChecklistId(): string {
+  return `chk-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
 export function TaskRow({
@@ -60,15 +67,26 @@ export function TaskRow({
   } = useTasks();
 
   const expanded = expandedTaskId === task.id;
+  const dimmed = expandedTaskId !== null && !expanded;
   const ensureVisible = useEnsureVisible();
   const cardRef = useRef<React.ComponentRef<typeof View>>(null);
+  const rowRef = useRef<React.ComponentRef<typeof View>>(null);
+
+  const rowShiftY = useDropRowRegistration(task.id, rowRef, task.headingId);
+
   const [draftTitle, setDraftTitle] = useState(task.title);
   const [draftNotes, setDraftNotes] = useState(task.notes ?? '');
+  const [draftChecklist, setDraftChecklist] = useState<ChecklistItem[]>(
+    task.checklist ?? []
+  );
+  const [focusChecklistId, setFocusChecklistId] = useState<string | null>(null);
 
   const draftTitleRef = useRef(draftTitle);
   draftTitleRef.current = draftTitle;
   const draftNotesRef = useRef(draftNotes);
   draftNotesRef.current = draftNotes;
+  const draftChecklistRef = useRef(draftChecklist);
+  draftChecklistRef.current = draftChecklist;
   const wasExpandedRef = useRef(false);
 
   const detection = useMemo(() => {
@@ -83,11 +101,14 @@ export function TaskRow({
     const det = detectionRef.current;
     const trimmedTitle = (det?.cleanTitle || draftTitleRef.current).trim();
     const trimmedNotes = draftNotesRef.current.trim() || undefined;
+    const cleanedChecklist = draftChecklistRef.current
+      .map((item) => ({ ...item, title: item.title.trim() }))
+      .filter((item) => item.title.length > 0);
 
     if (!trimmedTitle) {
       if (draftTaskId === task.id || !task.title.trim()) {
         clearDraftId(task.id);
-        void deleteTask(task.id);
+        void deleteTask(task.id, { permanent: true });
       }
       return;
     }
@@ -99,6 +120,10 @@ export function TaskRow({
     }
     if (trimmedNotes !== task.notes) {
       patch.notes = trimmedNotes;
+    }
+    const prevChecklist = task.checklist ?? [];
+    if (JSON.stringify(cleanedChecklist) !== JSON.stringify(prevChecklist)) {
+      patch.checklist = cleanedChecklist;
     }
     if (det) {
       patch.dueAt = det.dueAt;
@@ -115,6 +140,7 @@ export function TaskRow({
     task.id,
     task.title,
     task.notes,
+    task.checklist,
     task.alertMode,
     draftTaskId,
     settings.defaultAlertMode,
@@ -125,21 +151,23 @@ export function TaskRow({
 
   useEffect(() => {
     if (wasExpandedRef.current && !expanded) {
-      // Auto-save when another task takes focus or this card collapses
       commitDraft();
+      setFocusChecklistId(null);
     } else if (!wasExpandedRef.current && expanded) {
       setDraftTitle(task.title);
       setDraftNotes(task.notes ?? '');
+      setDraftChecklist(task.checklist ?? []);
     }
     wasExpandedRef.current = expanded;
-  }, [expanded, commitDraft, task.title, task.notes]);
+  }, [expanded, commitDraft, task.title, task.notes, task.checklist]);
 
   useEffect(() => {
     if (!expanded) {
       setDraftTitle(task.title);
       setDraftNotes(task.notes ?? '');
+      setDraftChecklist(task.checklist ?? []);
     }
-  }, [task.title, task.notes, expanded]);
+  }, [task.title, task.notes, task.checklist, expanded]);
 
   useEffect(() => {
     if (!expanded || !ensureVisible) return;
@@ -184,6 +212,39 @@ export function TaskRow({
     setExpandedTaskId(null);
   };
 
+  const handleDelete = () => {
+    Keyboard.dismiss();
+    clearDraftId(task.id);
+    setExpandedTaskId(null);
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    const isEmptyDraft = draftTaskId === task.id && !draftTitleRef.current.trim();
+    void deleteTask(task.id, isEmptyDraft ? { permanent: true } : undefined);
+  };
+
+  const showRowMenu = () => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (Platform.OS === 'ios') {
+      ActionSheetIOS.showActionSheetWithOptions(
+        {
+          title: task.title || undefined,
+          options: ['Cancel', 'Open Details', 'Delete To-Do'],
+          cancelButtonIndex: 0,
+          destructiveButtonIndex: 2,
+        },
+        (idx) => {
+          if (idx === 1) onPress();
+          else if (idx === 2) handleDelete();
+        }
+      );
+    } else {
+      Alert.alert(task.title || 'To-Do', undefined, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Open Details', onPress: onPress },
+        { text: 'Delete To-Do', style: 'destructive', onPress: handleDelete },
+      ]);
+    }
+  };
+
   const toggleAlarm = (enabled: boolean) => {
     void Haptics.selectionAsync();
     const patch: Parameters<typeof updateTask>[1] = {
@@ -197,109 +258,226 @@ export function TaskRow({
     void updateTask(task.id, patch);
   };
 
+  const addChecklistItem = () => {
+    void Haptics.selectionAsync();
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    const nextItem: ChecklistItem = {
+      id: makeChecklistId(),
+      title: '',
+      completed: false,
+    };
+    setDraftChecklist((prev) => [...prev, nextItem]);
+    setFocusChecklistId(nextItem.id);
+  };
+
+  const toggleChecklistItem = (itemId: string) => {
+    void Haptics.selectionAsync();
+    setDraftChecklist((prev) =>
+      prev.map((item) =>
+        item.id === itemId ? { ...item, completed: !item.completed } : item
+      )
+    );
+  };
+
+  const updateChecklistTitle = (itemId: string, text: string) => {
+    setDraftChecklist((prev) =>
+      prev.map((item) => (item.id === itemId ? { ...item, title: text } : item))
+    );
+  };
+
+  const removeChecklistItem = (itemId: string) => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setDraftChecklist((prev) => prev.filter((item) => item.id !== itemId));
+  };
+
   if (expanded) {
     const displayDue = detection?.dueAt ?? time;
+    const alarmOn = task.alertMode === 'alarm';
+
     return (
       <View ref={cardRef} collapsable={false}>
         <Pressable
           onPress={(e) => e.stopPropagation()}
           style={[s.card, { boxShadow: depth(p).card }]}
         >
-        <View style={s.cardTop}>
-          <View style={s.check}>
-            <Checkbox
-              checked={task.completed}
-              onPress={onToggle}
-              label={`${task.completed ? 'Reopen' : 'Complete'} ${task.title}`}
-            />
-          </View>
-          <View style={s.cardInputs}>
-            <TextInput
-              onChangeText={setDraftTitle}
-              placeholder="New To-Do"
-              placeholderTextColor={p.inkTertiary}
-              multiline
-              autoFocus
-              submitBehavior="blurAndSubmit"
-              returnKeyType="done"
-              onSubmitEditing={commitAndClose}
-              style={s.inlineTitle}
-            >
-              {draftTitle.length > 0
-                ? renderHighlighted(draftTitle, detection?.highlightSpans, s)
-                : null}
-            </TextInput>
-
-            <TextInput
-              value={draftNotes}
-              onChangeText={setDraftNotes}
-              placeholder="Notes"
-              placeholderTextColor={p.inkTertiary}
-              multiline
-              submitBehavior="blurAndSubmit"
-              returnKeyType="done"
-              onSubmitEditing={commitAndClose}
-              style={s.inlineNotes}
-            />
-          </View>
-        </View>
-
-        {/* Inline datetime + Alarm / Notification / Off + More controls */}
-        <View style={s.inlineControls}>
-          <Pressable
-            onPress={() => {
-              commitAndClose();
-              onPress();
-            }}
-            style={({ pressed }) => [s.whenPill, pressed && { opacity: 0.6 }]}
-          >
-            <Ionicons
-              name="calendar-outline"
-              size={13}
-              color={displayDue ? p.blue : p.inkTertiary}
-            />
-            <Text
-              style={[
-                s.whenText,
-                { color: displayDue ? p.blue : p.inkTertiary },
-              ]}
-              numberOfLines={1}
-            >
-              {displayDue ? formatDueLabel(displayDue) : 'Add date & time'}
-            </Text>
-          </Pressable>
-
-          <View style={s.alarmToggleRow}>
-            <View style={s.alarmToggleLeft}>
-              <Ionicons
-                name={task.alertMode === 'alarm' ? 'alarm' : 'alarm-outline'}
-                size={15}
-                color={task.alertMode === 'alarm' ? p.amberInk : p.inkSecondary}
+          {/* Top: Checkbox + Title & Notes + (i) */}
+          <View style={s.cardTop}>
+            <View style={s.check}>
+              <Checkbox
+                checked={task.completed}
+                onPress={onToggle}
+                label={`${task.completed ? 'Reopen' : 'Complete'} ${task.title}`}
               />
-              <Text style={s.alarmToggleLabel}>Alarm</Text>
             </View>
-            <Switch
-              value={task.alertMode === 'alarm'}
-              onValueChange={toggleAlarm}
-              trackColor={{ false: p.hairline, true: '#34C759' }}
-              style={{ transform: [{ scale: 0.82 }] }}
-            />
-          </View>
+            <View style={s.cardInputs}>
+              <TextInput
+                onChangeText={setDraftTitle}
+                placeholder="New To-Do"
+                placeholderTextColor={p.inkTertiary}
+                multiline
+                autoFocus={!focusChecklistId}
+                submitBehavior="blurAndSubmit"
+                returnKeyType="done"
+                onSubmitEditing={commitAndClose}
+                style={s.inlineTitle}
+              >
+                {draftTitle.length > 0
+                  ? renderHighlighted(draftTitle, detection?.highlightSpans, s)
+                  : null}
+              </TextInput>
 
-          <View style={s.cardFooter}>
+              <TextInput
+                value={draftNotes}
+                onChangeText={setDraftNotes}
+                placeholder="Notes"
+                placeholderTextColor={p.inkTertiary}
+                multiline
+                submitBehavior="blurAndSubmit"
+                returnKeyType="done"
+                onSubmitEditing={commitAndClose}
+                style={s.inlineNotes}
+              />
+            </View>
             <Pressable
               onPress={() => {
                 commitAndClose();
                 onPress();
               }}
-              hitSlop={8}
-              style={({ pressed }) => [s.moreBtn, pressed && { opacity: 0.6 }]}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Task details"
+              style={({ pressed }) => [s.infoBtn, pressed && { opacity: 0.55 }]}
             >
-              <Ionicons name="options-outline" size={15} color={p.blue} />
-              <Text style={s.moreText}>More options</Text>
+              <Ionicons name="information-circle-outline" size={21} color={p.blue} />
             </Pressable>
           </View>
-        </View>
+
+          {/* Inline Subtask Checklist (Things 3 style) */}
+          {draftChecklist.length > 0 && (
+            <View style={s.checklistWrap}>
+              {draftChecklist.map((item, idx) => (
+                <React.Fragment key={item.id}>
+                  {idx > 0 && <View style={s.checklistDivider} />}
+                  <View style={s.checklistRow}>
+                    <Pressable
+                      onPress={() => toggleChecklistItem(item.id)}
+                      hitSlop={8}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: item.completed }}
+                      style={s.checklistCheck}
+                    >
+                      {item.completed ? (
+                        <Ionicons name="checkmark" size={15} color={p.inkTertiary} />
+                      ) : (
+                        <View style={s.checklistCircle} />
+                      )}
+                    </Pressable>
+                    <TextInput
+                      value={item.title}
+                      onChangeText={(text) => updateChecklistTitle(item.id, text)}
+                      placeholder="Checklist item"
+                      placeholderTextColor={p.inkTertiary}
+                      autoFocus={focusChecklistId === item.id}
+                      returnKeyType="next"
+                      onSubmitEditing={() => {
+                        if (item.title.trim()) addChecklistItem();
+                      }}
+                      style={[
+                        s.checklistInput,
+                        item.completed && s.checklistInputDone,
+                      ]}
+                    />
+                    <Pressable
+                      onPress={() => removeChecklistItem(item.id)}
+                      hitSlop={8}
+                      accessibilityLabel="Remove checklist item"
+                      style={({ pressed }) => [s.checklistRemove, pressed && { opacity: 0.5 }]}
+                    >
+                      <Ionicons name="close" size={14} color={p.inkTertiary} />
+                    </Pressable>
+                  </View>
+                </React.Fragment>
+              ))}
+            </View>
+          )}
+
+          {/* Bottom row: Active schedule tags (left) + minimal monochrome icon bar (right) */}
+          <View style={s.cardBottomRow}>
+            <View style={s.tagsWrap}>
+              {displayDue ? (
+                <Pressable
+                  onPress={() => {
+                    commitAndClose();
+                    onPress();
+                  }}
+                  style={({ pressed }) => [s.dueTag, pressed && { opacity: 0.7 }]}
+                >
+                  <Ionicons
+                    name={alarmOn ? 'alarm' : 'calendar-outline'}
+                    size={12}
+                    color={alarmOn ? p.amberInk : p.blue}
+                  />
+                  <Text
+                    style={[
+                      s.dueTagText,
+                      { color: alarmOn ? p.amberInk : p.blue },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {formatDueLabel(displayDue)}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+
+            <View style={s.iconStrip}>
+              <Pressable
+                onPress={() => {
+                  commitAndClose();
+                  onPress();
+                }}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Schedule date and time"
+                style={({ pressed }) => [s.stripIconBtn, pressed && { opacity: 0.5 }]}
+              >
+                <Ionicons
+                  name="calendar-outline"
+                  size={19}
+                  color={displayDue ? p.blue : p.inkTertiary}
+                />
+              </Pressable>
+
+              <Pressable
+                onPress={() => toggleAlarm(!alarmOn)}
+                hitSlop={8}
+                accessibilityRole="switch"
+                accessibilityLabel="Toggle alarm"
+                accessibilityState={{ checked: alarmOn }}
+                style={({ pressed }) => [s.stripIconBtn, pressed && { opacity: 0.5 }]}
+              >
+                <Ionicons
+                  name={alarmOn ? 'alarm' : 'alarm-outline'}
+                  size={19}
+                  color={alarmOn ? p.amberInk : p.inkTertiary}
+                />
+              </Pressable>
+
+              <Pressable
+                onPress={addChecklistItem}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Add checklist item"
+                style={({ pressed }) => [s.stripIconBtn, pressed && { opacity: 0.5 }]}
+              >
+                <Ionicons
+                  name="list-outline"
+                  size={19}
+                  color={draftChecklist.length > 0 ? p.blue : p.inkTertiary}
+                />
+              </Pressable>
+            </View>
+          </View>
         </Pressable>
       </View>
     );
@@ -338,11 +516,25 @@ export function TaskRow({
     );
   }
 
+  const hasNotes = Boolean(task.notes?.trim());
+  const checklistCount = task.checklist?.length ?? 0;
+
   return (
-    <Pressable
-      onPress={expandThis}
-      style={({ pressed }) => [s.row, pressed && { backgroundColor: p.blueSoft }]}
+    <Animated.View
+      ref={rowRef}
+      collapsable={false}
+      style={{ transform: [{ translateY: rowShiftY }] }}
     >
+      <Pressable
+        onPress={expandThis}
+        onLongPress={showRowMenu}
+        delayLongPress={350}
+        style={({ pressed }) => [
+          s.row,
+          dimmed && s.rowDimmed,
+          pressed && { backgroundColor: p.blueSoft },
+        ]}
+      >
       <View style={s.check}>
         <Checkbox
           checked={task.completed}
@@ -351,19 +543,27 @@ export function TaskRow({
         />
       </View>
       <View style={s.body}>
-        <Text
-          style={[s.title, task.completed && { color: p.inkTertiary }]}
-          numberOfLines={2}
-        >
-          {task.title}
-        </Text>
+        <View style={s.titleInlineRow}>
+          <Text
+            style={[s.title, task.completed && { color: p.inkTertiary }]}
+            numberOfLines={2}
+          >
+            {task.title}
+          </Text>
+          {(hasNotes || checklistCount > 0) && (
+            <View style={s.inlineIndicators}>
+              {hasNotes && (
+                <Ionicons name="document-text-outline" size={13} color={p.inkTertiary} />
+              )}
+              {checklistCount > 0 && (
+                <Ionicons name="list-outline" size={14} color={p.inkTertiary} />
+              )}
+            </View>
+          )}
+        </View>
         {contextLabel ? (
           <Text style={s.context} numberOfLines={1}>
             {contextLabel}
-          </Text>
-        ) : task.notes ? (
-          <Text style={s.notes} numberOfLines={1}>
-            {task.notes}
           </Text>
         ) : null}
         {meta}
@@ -378,7 +578,8 @@ export function TaskRow({
           <Text style={s.snoozeText}>+{task.snoozeMinutes}m</Text>
         </Pressable>
       ) : null}
-    </Pressable>
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -418,11 +619,30 @@ function makeStyles(p: Palette) {
       paddingVertical: 9,
       borderRadius: 10,
     },
+    rowDimmed: {
+      opacity: 0.42,
+    },
     check: { paddingTop: 2 },
     body: { flex: 1, gap: 2 },
-    title: { fontSize: 17, lineHeight: 22, color: p.ink },
+    titleInlineRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flexWrap: 'wrap',
+    },
+    title: {
+      fontSize: 17,
+      lineHeight: 22,
+      color: p.ink,
+      flexShrink: 1,
+    },
+    inlineIndicators: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      opacity: 0.75,
+    },
     context: { fontSize: 13, color: p.inkTertiary },
-    notes: { fontSize: 13, color: p.inkTertiary },
     metaRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
     metaText: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
     snooze: {
@@ -438,12 +658,18 @@ function makeStyles(p: Palette) {
       color: p.amberInk,
       fontVariant: ['tabular-nums'],
     },
+
+    // Expanded card (Things 3 style)
     card: {
       marginHorizontal: 12,
-      marginVertical: 6,
-      padding: 14,
+      marginVertical: 8,
+      paddingHorizontal: 14,
+      paddingTop: 14,
+      paddingBottom: 12,
       borderRadius: 14,
       backgroundColor: p.card,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: p.hairline,
       gap: 12,
     },
     cardTop: {
@@ -455,10 +681,14 @@ function makeStyles(p: Palette) {
       flex: 1,
       gap: 4,
     },
+    infoBtn: {
+      paddingTop: 1,
+      paddingLeft: 4,
+    },
     inlineTitle: {
       fontSize: 17,
       lineHeight: 22,
-      fontWeight: '500',
+      fontWeight: '600',
       color: p.ink,
       padding: 0,
     },
@@ -472,74 +702,89 @@ function makeStyles(p: Palette) {
       lineHeight: 19,
       color: p.inkSecondary,
       padding: 0,
-      minHeight: 22,
+      minHeight: 20,
     },
-    inlineControls: {
+
+    // Subtask checklist
+    checklistWrap: {
       paddingLeft: 32,
+      marginTop: 2,
+    },
+    checklistDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: p.hairline,
+    },
+    checklistRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
       gap: 10,
-    },
-    whenPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      alignSelf: 'flex-start',
-      gap: 6,
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: 8,
-      backgroundColor: p.sunken,
-    },
-    whenText: {
-      fontSize: 13,
-      fontWeight: '600',
-      fontVariant: ['tabular-nums'],
-    },
-    alarmToggleRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: 10,
+      minHeight: 36,
       paddingVertical: 4,
-      borderRadius: 10,
-      backgroundColor: p.sunken,
     },
-    alarmToggleLeft: {
-      flexDirection: 'row',
+    checklistCheck: {
+      width: 18,
+      height: 18,
       alignItems: 'center',
-      gap: 6,
+      justifyContent: 'center',
     },
-    alarmToggleLabel: {
-      fontSize: 13,
-      fontWeight: '600',
-      color: p.inkSecondary,
+    checklistCircle: {
+      width: 15,
+      height: 15,
+      borderRadius: 7.5,
+      borderWidth: 1.75,
+      borderColor: p.blue,
     },
-    cardFooter: {
+    checklistInput: {
+      flex: 1,
+      fontSize: 15,
+      lineHeight: 20,
+      color: p.ink,
+      padding: 0,
+    },
+    checklistInputDone: {
+      color: p.inkTertiary,
+      textDecorationLine: 'line-through',
+    },
+    checklistRemove: {
+      padding: 4,
+      opacity: 0.65,
+    },
+
+    // Card bottom row
+    cardBottomRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingTop: 6,
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: p.hairline,
+      paddingLeft: 32,
+      marginTop: 2,
     },
-    moreBtn: {
+    tagsWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flex: 1,
+    },
+    dueTag: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 5,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 7,
+      backgroundColor: p.sunken,
     },
-    moreText: {
-      fontSize: 14,
+    dueTagText: {
+      fontSize: 12,
       fontWeight: '600',
-      color: p.blue,
+      fontVariant: ['tabular-nums'],
     },
-    doneBtn: {
-      paddingHorizontal: 14,
-      paddingVertical: 5,
-      borderRadius: 999,
-      backgroundColor: p.blueSoft,
+    iconStrip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 14,
     },
-    doneText: {
-      fontSize: 14,
-      fontWeight: '700',
-      color: p.blue,
+    stripIconBtn: {
+      padding: 2,
     },
   });
 }
