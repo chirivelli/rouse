@@ -2,10 +2,47 @@ export type AlertMode = 'alarm' | 'notification' | 'none';
 
 export type AlarmDeliveryBackend = 'alarmkit' | 'notification' | 'none';
 
+export type SmartListId =
+  | 'inbox'
+  | 'today'
+  | 'upcoming'
+  | 'completed'
+  | 'tomorrow'
+  | 'all'
+  | 'alarms'
+  | 'anytime'
+  | 'deleted';
+
+export interface SmartListConfig {
+  id: SmartListId;
+  enabled: boolean;
+}
+
+export const DEFAULT_SMART_LISTS: SmartListConfig[] = [
+  { id: 'inbox', enabled: true },
+  { id: 'today', enabled: true },
+  { id: 'upcoming', enabled: true },
+  { id: 'completed', enabled: true },
+  { id: 'tomorrow', enabled: false },
+  { id: 'all', enabled: false },
+  { id: 'alarms', enabled: false },
+  { id: 'anytime', enabled: false },
+  { id: 'deleted', enabled: false },
+];
+
 export interface AreaItem {
   id: string;
   name: string;
+  /** Ionicons icon name for the circular area badge */
+  icon?: string;
+  /** Accent hex color for the circular area badge */
+  color?: string;
   createdAt: number;
+}
+
+export interface ProjectHeading {
+  id: string;
+  title: string;
 }
 
 export interface ProjectItem {
@@ -13,19 +50,31 @@ export interface ProjectItem {
   name: string;
   notes?: string;
   areaId?: string;
+  headings?: ProjectHeading[];
   createdAt: number;
   completed?: boolean;
+}
+
+export interface ChecklistItem {
+  id: string;
+  title: string;
+  completed: boolean;
 }
 
 export interface TaskItem {
   id: string;
   title: string;
   notes?: string;
+  checklist?: ChecklistItem[];
   completed: boolean;
   completedAt?: number;
+  /** Unix timestamp in ms when moved to Deleted (soft-deleted) */
+  deletedAt?: number;
   createdAt: number;
   /** Optional parent Project */
   projectId?: string;
+  /** Optional heading section inside the parent Project */
+  headingId?: string;
   /** Optional parent Area (used when task belongs directly to an Area without a Project) */
   areaId?: string;
   /** Unix timestamp in ms when the task is due / alert should fire */
@@ -50,6 +99,7 @@ export interface AppSettings {
   defaultAlertMode: AlertMode;
   smartTimeDetectionEnabled: boolean;
   hapticsEnabled: boolean;
+  smartLists: SmartListConfig[];
 }
 
 export const SNOOZE_PRESETS = [5, 9, 10, 15, 20] as const;
@@ -60,4 +110,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultAlertMode: 'alarm',
   smartTimeDetectionEnabled: true,
   hapticsEnabled: true,
+  smartLists: DEFAULT_SMART_LISTS,
 };

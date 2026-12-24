@@ -26,7 +26,7 @@ export function selectToday(tasks: TaskItem[], nowMs: number) {
   const night: TaskItem[] = [];
 
   for (const t of tasks) {
-    if (t.completed) continue;
+    if (t.completed || t.deletedAt) continue;
     const time = effectiveTime(t);
     if (!time || time >= dayEnd) continue;
     if (time < nowMs) {
@@ -60,7 +60,7 @@ export function selectUpcoming(tasks: TaskItem[], nowMs: number): DayGroup[] {
   const map = new Map<number, TaskItem[]>();
 
   for (const t of tasks) {
-    if (t.completed) continue;
+    if (t.completed || t.deletedAt) continue;
     const time = effectiveTime(t);
     if (!time || time < tomorrowStart) continue;
     const key = startOfDay(time);
@@ -87,15 +87,53 @@ export function selectUpcoming(tasks: TaskItem[], nowMs: number): DayGroup[] {
 export function selectInbox(tasks: TaskItem[]): TaskItem[] {
   return tasks
     .filter(
-      (t) => !t.completed && !t.projectId && !t.areaId && !effectiveTime(t)
+      (t) =>
+        !t.completed &&
+        !t.deletedAt &&
+        !t.projectId &&
+        !t.areaId &&
+        !effectiveTime(t)
     )
     .sort((a, b) => b.createdAt - a.createdAt);
 }
 
 export function selectAnytime(tasks: TaskItem[]): TaskItem[] {
   return tasks
-    .filter((t) => !t.completed && !effectiveTime(t))
+    .filter((t) => !t.completed && !t.deletedAt && !effectiveTime(t))
     .sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export function selectTomorrow(tasks: TaskItem[], nowMs: number): TaskItem[] {
+  const tomorrowStart = startOfDay(nowMs) + DAY_MS;
+  const tomorrowEnd = tomorrowStart + DAY_MS;
+  return tasks
+    .filter((t) => {
+      if (t.completed || t.deletedAt) return false;
+      const time = effectiveTime(t);
+      return Boolean(time && time >= tomorrowStart && time < tomorrowEnd);
+    })
+    .sort(byTime);
+}
+
+export function selectAllOpen(tasks: TaskItem[]): TaskItem[] {
+  return tasks
+    .filter((t) => !t.completed && !t.deletedAt)
+    .sort((a, b) => {
+      const ta = effectiveTime(a);
+      const tb = effectiveTime(b);
+      if (ta && tb) return ta - tb;
+      if (ta) return -1;
+      if (tb) return 1;
+      return b.createdAt - a.createdAt;
+    });
+}
+
+export function areaOpenCount(tasks: TaskItem[], areaId: string): number {
+  let count = 0;
+  for (const t of tasks) {
+    if (!t.completed && !t.deletedAt && t.areaId === areaId) count += 1;
+  }
+  return count;
 }
 
 export function projectProgress(
@@ -105,6 +143,7 @@ export function projectProgress(
   let total = 0;
   let done = 0;
   for (const t of tasks) {
+    if (t.deletedAt) continue;
     if (t.projectId === projectId) {
       total += 1;
       if (t.completed) done += 1;
@@ -120,7 +159,7 @@ export function projectProgress(
 
 export function selectLogbook(tasks: TaskItem[]): TaskItem[] {
   return tasks
-    .filter((t) => t.completed)
+    .filter((t) => t.completed && !t.deletedAt)
     .sort((a, b) => (b.completedAt ?? b.createdAt) - (a.completedAt ?? a.createdAt));
 }
 
@@ -129,7 +168,7 @@ export function selectCompletedByDay(tasks: TaskItem[], nowMs: number): DayGroup
   const map = new Map<number, TaskItem[]>();
 
   for (const t of tasks) {
-    if (!t.completed) continue;
+    if (!t.completed || t.deletedAt) continue;
     const when = t.completedAt ?? t.createdAt;
     const key = startOfDay(when);
     const list = map.get(key) ?? [];
@@ -157,8 +196,14 @@ export function selectCompletedByDay(tasks: TaskItem[], nowMs: number): DayGroup
 
 export function selectArmed(tasks: TaskItem[]): TaskItem[] {
   return tasks
-    .filter((t) => !t.completed && t.alertMode !== 'none' && effectiveTime(t))
+    .filter((t) => !t.completed && !t.deletedAt && t.alertMode !== 'none' && effectiveTime(t))
     .sort(byTime);
+}
+
+export function selectDeleted(tasks: TaskItem[]): TaskItem[] {
+  return tasks
+    .filter((t) => Boolean(t.deletedAt))
+    .sort((a, b) => (b.deletedAt ?? b.createdAt) - (a.deletedAt ?? a.createdAt));
 }
 
 export function selectNextAlarm(tasks: TaskItem[], nowMs: number): TaskItem | null {

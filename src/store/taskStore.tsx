@@ -29,9 +29,13 @@ import {
   type AlertMode,
   type AppSettings,
   type AreaItem,
+  type ChecklistItem,
   DEFAULT_SETTINGS,
+  DEFAULT_SMART_LISTS,
   INITIAL_TASK_SNOOZE_MINUTES,
+  type ProjectHeading,
   type ProjectItem,
+  type SmartListConfig,
   type TaskItem,
 } from '../types/task';
 
@@ -43,7 +47,9 @@ const SETTINGS_STORAGE_KEY = '@rouse/settings/v1';
 interface AddTaskInput {
   title: string;
   notes?: string;
+  checklist?: ChecklistItem[];
   projectId?: string;
+  headingId?: string;
   areaId?: string;
   dueAt?: number;
   alertMode?: AlertMode;
@@ -54,7 +60,9 @@ interface AddTaskInput {
 interface UpdateTaskPatch {
   title?: string;
   notes?: string;
+  checklist?: ChecklistItem[];
   projectId?: string | undefined;
+  headingId?: string | undefined;
   areaId?: string | undefined;
   dueAt?: number | undefined;
   alertMode?: AlertMode;
@@ -75,8 +83,11 @@ interface TaskContextValue {
   startDraftTask: (defaults?: {
     title?: string;
     projectId?: string;
+    headingId?: string;
     areaId?: string;
     dueAt?: number;
+    insertBeforeTaskId?: string;
+    insertAfterTaskId?: string;
   }) => Promise<string>;
   clearDraftId: (id: string) => void;
   addTask: (input: AddTaskInput) => Promise<TaskItem>;
@@ -84,10 +95,17 @@ interface TaskContextValue {
   toggleComplete: (id: string) => Promise<void>;
   toggleAlertMode: (id: string) => Promise<void>;
   snoozeTask: (id: string, minutes?: number) => Promise<void>;
-  deleteTask: (id: string) => Promise<void>;
+  deleteTask: (id: string, options?: { permanent?: boolean }) => Promise<void>;
+  restoreTask: (id: string) => Promise<void>;
+  emptyDeleted: () => Promise<void>;
   clearCompleted: () => Promise<void>;
-  addArea: (name: string) => Promise<AreaItem>;
-  updateArea: (id: string, name: string) => Promise<void>;
+  addArea: (
+    input: string | { name: string; icon?: string; color?: string }
+  ) => Promise<AreaItem>;
+  updateArea: (
+    id: string,
+    patch: string | { name?: string; icon?: string; color?: string }
+  ) => Promise<void>;
   deleteArea: (id: string) => Promise<void>;
   addProject: (input: { name: string; notes?: string; areaId?: string }) => Promise<ProjectItem>;
   updateProject: (
@@ -95,6 +113,10 @@ interface TaskContextValue {
     patch: { name?: string; notes?: string; areaId?: string | undefined; completed?: boolean }
   ) => Promise<void>;
   deleteProject: (id: string) => Promise<void>;
+  addProjectHeading: (projectId: string, title: string) => Promise<ProjectHeading | undefined>;
+  renameProjectHeading: (projectId: string, headingId: string, title: string) => Promise<void>;
+  moveProjectHeading: (projectId: string, headingId: string, direction: -1 | 1) => Promise<void>;
+  deleteProjectHeading: (projectId: string, headingId: string) => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   refreshPermissions: () => Promise<void>;
   enableAlarmKit: () => Promise<void>;
@@ -115,8 +137,20 @@ function buildInitialData(): {
   const launchProjectId = generateUuid();
 
   const areas: AreaItem[] = [
-    { id: personalAreaId, name: 'Personal', createdAt: Date.now() - 300_000 },
-    { id: workAreaId, name: 'Work', createdAt: Date.now() - 290_000 },
+    {
+      id: personalAreaId,
+      name: 'Personal',
+      icon: 'home',
+      color: '#5E5CE6',
+      createdAt: Date.now() - 300_000,
+    },
+    {
+      id: workAreaId,
+      name: 'Work',
+      icon: 'briefcase',
+      color: '#2F7CF6',
+      createdAt: Date.now() - 290_000,
+    },
   ];
 
   const projects: ProjectItem[] = [
@@ -280,7 +314,29 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
 
       if (rawSettings) {
         try {
-          setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(rawSettings) });
+          const parsed = JSON.parse(rawSettings) as Partial<AppSettings>;
+          const merged = { ...DEFAULT_SETTINGS, ...parsed };
+          // Reconcile smartLists with any newly added default smart list IDs
+          if (Array.isArray(parsed.smartLists)) {
+            const validIds = new Set(DEFAULT_SMART_LISTS.map((s) => s.id));
+            const seen = new Set<string>();
+            const normalized: SmartListConfig[] = [];
+            for (const item of parsed.smartLists) {
+              if (item && validIds.has(item.id) && !seen.has(item.id)) {
+                normalized.push({ id: item.id, enabled: Boolean(item.enabled) });
+                seen.add(item.id);
+              }
+            }
+            for (const def of DEFAULT_SMART_LISTS) {
+              if (!seen.has(def.id)) {
+                normalized.push(def);
+              }
+            }
+            merged.smartLists = normalized;
+          } else {
+            merged.smartLists = DEFAULT_SMART_LISTS;
+          }
+          setSettings(merged);
         } catch {
           setSettings(DEFAULT_SETTINGS);
         }
@@ -366,20 +422,50 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     async (defaults?: {
       title?: string;
       projectId?: string;
+      headingId?: string;
       areaId?: string;
       dueAt?: number;
+      insertBeforeTaskId?: string;
+      insertAfterTaskId?: string;
     }): Promise<string> => {
       const parentProject = defaults?.projectId
         ? projectsRef.current.find((p) => p.id === defaults.projectId)
         : undefined;
       const resolvedAreaId = parentProject?.areaId ?? defaults?.areaId;
 
+      const current = tasksRef.current;
+      let createdAt = Date.now();
+      let insertIndex = 0;
+
+      if (defaults?.insertBeforeTaskId) {
+        const idx = current.findIndex((t) => t.id === defaults.insertBeforeTaskId);
+        if (idx !== -1) {
+          insertIndex = idx;
+          const target = current[idx];
+          const prev = idx > 0 ? current[idx - 1] : undefined;
+          createdAt = prev
+            ? Math.round((prev.createdAt + target.createdAt) / 2)
+            : target.createdAt + 1;
+        }
+      } else if (defaults?.insertAfterTaskId) {
+        const idx = current.findIndex((t) => t.id === defaults.insertAfterTaskId);
+        if (idx !== -1) {
+          insertIndex = idx + 1;
+          const target = current[idx];
+          const nextItem = idx + 1 < current.length ? current[idx + 1] : undefined;
+          createdAt = nextItem
+            ? Math.round((target.createdAt + nextItem.createdAt) / 2)
+            : target.createdAt - 1;
+        }
+      }
+
       const draft: TaskItem = {
         id: generateUuid(),
         title: defaults?.title ?? '',
         completed: false,
-        createdAt: Date.now(),
+        createdAt,
         projectId: defaults?.projectId,
+        headingId: defaults?.projectId ? defaults?.headingId : undefined,
         areaId: resolvedAreaId,
         dueAt: defaults?.dueAt,
         alertMode: defaults?.dueAt
@@ -389,7 +475,9 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         scheduledBackend: 'none',
       };
 
-      await persistTasks([draft, ...tasksRef.current]);
+      const nextList = [...current];
+      nextList.splice(insertIndex, 0, draft);
+      await persistTasks(nextList);
       setDraftTaskId(draft.id);
       setExpandedTaskId(draft.id);
       triggerHaptic('light');
@@ -420,9 +508,11 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         id: generateUuid(),
         title: input.title.trim(),
         notes: input.notes?.trim() || undefined,
+        checklist: input.checklist?.length ? input.checklist : undefined,
         completed: false,
         createdAt: Date.now(),
         projectId: input.projectId,
+        headingId: input.projectId ? input.headingId : undefined,
         areaId: resolvedAreaId,
         dueAt: input.dueAt,
         alertMode,
@@ -453,6 +543,13 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
 
       const nextProjectId =
         'projectId' in patch ? patch.projectId : existing.projectId;
+      const projectChanged =
+        'projectId' in patch && patch.projectId !== existing.projectId;
+      const nextHeadingId = projectChanged
+        ? patch.headingId
+        : 'headingId' in patch
+          ? patch.headingId
+          : existing.headingId;
       const parentProject = nextProjectId
         ? projectsRef.current.find((p) => p.id === nextProjectId)
         : undefined;
@@ -466,6 +563,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         ...existing,
         ...patch,
         projectId: nextProjectId,
+        headingId: nextProjectId ? nextHeadingId : undefined,
         areaId: nextAreaId,
         title: patch.title !== undefined ? patch.title.trim() : existing.title,
       };
@@ -587,31 +685,87 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   );
 
   const deleteTask = useCallback(
-    async (id: string) => {
+    async (id: string, options?: { permanent?: boolean }) => {
       const existing = tasksRef.current.find((t) => t.id === id);
-      if (existing) {
-        await cancelTaskAlerts(existing);
-        void RouseAlarmKit.endSnoozeLiveActivity(existing.id);
+      if (!existing) return;
+
+      await cancelTaskAlerts(existing);
+      void RouseAlarmKit.endSnoozeLiveActivity(existing.id);
+
+      if (options?.permanent || existing.deletedAt) {
+        const next = tasksRef.current.filter((t) => t.id !== id);
+        await persistTasks(next);
+      } else {
+        const next = tasksRef.current.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                deletedAt: Date.now(),
+                snoozedUntil: undefined,
+                nativeAlarmId: undefined,
+                notificationId: undefined,
+                scheduledBackend: 'none' as const,
+              }
+            : t
+        );
+        await persistTasks(next);
       }
-      const next = tasksRef.current.filter((t) => t.id !== id);
-      await persistTasks(next);
       triggerHaptic('light');
     },
     [persistTasks, triggerHaptic]
   );
 
+  const restoreTask = useCallback(
+    async (id: string) => {
+      const existing = tasksRef.current.find((t) => t.id === id);
+      if (!existing || !existing.deletedAt) return;
+
+      const restoredDraft: TaskItem = {
+        ...existing,
+        deletedAt: undefined,
+      };
+
+      if (!restoredDraft.completed && restoredDraft.dueAt && restoredDraft.alertMode !== 'none') {
+        const schedule = await scheduleTaskAlert(
+          restoredDraft,
+          undefined,
+          resolveListName(restoredDraft)
+        );
+        restoredDraft.nativeAlarmId = schedule.nativeAlarmId;
+        restoredDraft.notificationId = schedule.notificationId;
+        restoredDraft.scheduledBackend = schedule.backend;
+      }
+
+      const next = tasksRef.current.map((t) => (t.id === id ? restoredDraft : t));
+      await persistTasks(next);
+      triggerHaptic('light');
+    },
+    [persistTasks, resolveListName, triggerHaptic]
+  );
+
+  const emptyDeleted = useCallback(async () => {
+    const remaining = tasksRef.current.filter((t) => !t.deletedAt);
+    await persistTasks(remaining);
+    triggerHaptic('light');
+  }, [persistTasks, triggerHaptic]);
+
   const clearCompleted = useCallback(async () => {
-    const remaining = tasksRef.current.filter((t) => !t.completed);
+    const remaining = tasksRef.current.filter((t) => !t.completed || Boolean(t.deletedAt));
     await persistTasks(remaining);
     triggerHaptic('light');
   }, [persistTasks, triggerHaptic]);
 
   // Areas CRUD
   const addArea = useCallback(
-    async (name: string): Promise<AreaItem> => {
+    async (
+      input: string | { name: string; icon?: string; color?: string }
+    ): Promise<AreaItem> => {
+      const data = typeof input === 'string' ? { name: input } : input;
       const area: AreaItem = {
         id: generateUuid(),
-        name: name.trim(),
+        name: data.name.trim(),
+        icon: data.icon,
+        color: data.color,
         createdAt: Date.now(),
       };
       await persistAreas([...areasRef.current, area]);
@@ -622,9 +776,19 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateArea = useCallback(
-    async (id: string, name: string) => {
+    async (
+      id: string,
+      patch: string | { name?: string; icon?: string; color?: string }
+    ) => {
+      const data = typeof patch === 'string' ? { name: patch } : patch;
       const next = areasRef.current.map((a) =>
-        a.id === id ? { ...a, name: name.trim() } : a
+        a.id === id
+          ? {
+              ...a,
+              ...data,
+              name: data.name !== undefined ? data.name.trim() : a.name,
+            }
+          : a
       );
       await persistAreas(next);
     },
@@ -708,7 +872,86 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     async (id: string) => {
       const nextProjects = projectsRef.current.filter((p) => p.id !== id);
       const nextTasks = tasksRef.current.map((t) =>
-        t.projectId === id ? { ...t, projectId: undefined } : t
+        t.projectId === id ? { ...t, projectId: undefined, headingId: undefined } : t
+      );
+      await Promise.all([persistProjects(nextProjects), persistTasks(nextTasks)]);
+      triggerHaptic('light');
+    },
+    [persistProjects, persistTasks, triggerHaptic]
+  );
+
+  const addProjectHeading = useCallback(
+    async (projectId: string, title: string): Promise<ProjectHeading | undefined> => {
+      const trimmed = title.trim();
+      if (!trimmed) return undefined;
+      const heading: ProjectHeading = {
+        id: generateUuid(),
+        title: trimmed,
+      };
+      const nextProjects = projectsRef.current.map((pr) =>
+        pr.id === projectId
+          ? { ...pr, headings: [...(pr.headings ?? []), heading] }
+          : pr
+      );
+      await persistProjects(nextProjects);
+      triggerHaptic('light');
+      return heading;
+    },
+    [persistProjects, triggerHaptic]
+  );
+
+  const renameProjectHeading = useCallback(
+    async (projectId: string, headingId: string, title: string) => {
+      const trimmed = title.trim();
+      if (!trimmed) return;
+      const nextProjects = projectsRef.current.map((pr) =>
+        pr.id === projectId
+          ? {
+              ...pr,
+              headings: (pr.headings ?? []).map((h) =>
+                h.id === headingId ? { ...h, title: trimmed } : h
+              ),
+            }
+          : pr
+      );
+      await persistProjects(nextProjects);
+    },
+    [persistProjects]
+  );
+
+  const moveProjectHeading = useCallback(
+    async (projectId: string, headingId: string, direction: -1 | 1) => {
+      const project = projectsRef.current.find((pr) => pr.id === projectId);
+      if (!project?.headings) return;
+      const idx = project.headings.findIndex((h) => h.id === headingId);
+      const target = idx + direction;
+      if (idx === -1 || target < 0 || target >= project.headings.length) return;
+      const reordered = [...project.headings];
+      const [moved] = reordered.splice(idx, 1);
+      reordered.splice(target, 0, moved);
+      const nextProjects = projectsRef.current.map((pr) =>
+        pr.id === projectId ? { ...pr, headings: reordered } : pr
+      );
+      await persistProjects(nextProjects);
+      triggerHaptic('light');
+    },
+    [persistProjects, triggerHaptic]
+  );
+
+  const deleteProjectHeading = useCallback(
+    async (projectId: string, headingId: string) => {
+      const nextProjects = projectsRef.current.map((pr) =>
+        pr.id === projectId
+          ? {
+              ...pr,
+              headings: (pr.headings ?? []).filter((h) => h.id !== headingId),
+            }
+          : pr
+      );
+      const nextTasks = tasksRef.current.map((t) =>
+        t.projectId === projectId && t.headingId === headingId
+          ? { ...t, headingId: undefined }
+          : t
       );
       await Promise.all([persistProjects(nextProjects), persistTasks(nextTasks)]);
       triggerHaptic('light');
@@ -885,6 +1128,8 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       toggleAlertMode,
       snoozeTask,
       deleteTask,
+      restoreTask,
+      emptyDeleted,
       clearCompleted,
       addArea,
       updateArea,
@@ -892,6 +1137,10 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       addProject,
       updateProject,
       deleteProject,
+      addProjectHeading,
+      renameProjectHeading,
+      moveProjectHeading,
+      deleteProjectHeading,
       updateSettings,
       refreshPermissions,
       enableAlarmKit,
@@ -914,6 +1163,8 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       toggleAlertMode,
       snoozeTask,
       deleteTask,
+      restoreTask,
+      emptyDeleted,
       clearCompleted,
       addArea,
       updateArea,
@@ -921,6 +1172,10 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       addProject,
       updateProject,
       deleteProject,
+      addProjectHeading,
+      renameProjectHeading,
+      moveProjectHeading,
+      deleteProjectHeading,
       updateSettings,
       refreshPermissions,
       enableAlarmKit,

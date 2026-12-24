@@ -1,0 +1,49 @@
+import { router } from 'expo-router';
+import React, { useMemo } from 'react';
+import { StyleSheet, View } from 'react-native';
+
+import { Screen, ScreenHeader, TaskScrollView } from '../components/Chrome';
+import { EmptyState } from '../components/EmptyState';
+import { TaskRow } from '../components/TaskRow';
+import { useTasks } from '../store/taskStore';
+import { usePalette } from '../theme/theme';
+import { selectAllOpen } from '../utils/groups';
+
+export default function AllTasksScreen() {
+  const p = usePalette();
+  const { tasks, startDraftTask, toggleComplete, snoozeTask } = useTasks();
+  const items = useMemo(() => selectAllOpen(tasks), [tasks]);
+
+  return (
+    <Screen onAdd={() => void startDraftTask()}>
+      <TaskScrollView contentContainerStyle={styles.scroll}>
+        <ScreenHeader icon="layers" iconColor={p.inkSecondary} title="All" />
+        {items.length === 0 ? (
+          <EmptyState
+            title="All caught up"
+            copy="Every open to-do across Inbox, Areas, and Projects appears here."
+            showExamples
+          />
+        ) : (
+          <View style={styles.list}>
+            {items.map((t) => (
+              <TaskRow
+                key={t.id}
+                task={t}
+                showDate
+                onToggle={() => void toggleComplete(t.id)}
+                onPress={() => router.push({ pathname: '/task/[id]', params: { id: t.id } })}
+                onSnooze={() => void snoozeTask(t.id)}
+              />
+            ))}
+          </View>
+        )}
+      </TaskScrollView>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  scroll: { paddingBottom: 140 },
+  list: { marginTop: 14 },
+});

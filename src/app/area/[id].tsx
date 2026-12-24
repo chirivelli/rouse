@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActionSheetIOS,
   Alert,
@@ -9,6 +9,8 @@ import {
   View,
 } from 'react-native';
 
+import { AreaEditorModal } from '../../components/AreaEditorModal';
+import { AreaIcon } from '../../components/AreaIcon';
 import { Screen, ScreenHeader, SectionHeading, TaskScrollView } from '../../components/Chrome';
 import { EmptyState } from '../../components/EmptyState';
 import { ProjectRing } from '../../components/ProjectRing';
@@ -34,6 +36,7 @@ export default function AreaScreen() {
   } = useTasks();
 
   const area = useMemo(() => areas.find((a) => a.id === id), [areas, id]);
+  const [editorVisible, setEditorVisible] = useState(false);
 
   const areaProjects = useMemo(
     () => projects.filter((pr) => pr.areaId === id && !pr.completed),
@@ -41,7 +44,10 @@ export default function AreaScreen() {
   );
 
   const directTasks = useMemo(
-    () => tasks.filter((t) => t.areaId === id && !t.projectId && !t.completed),
+    () =>
+      tasks.filter(
+        (t) => t.areaId === id && !t.projectId && !t.completed && !t.deletedAt
+      ),
     [tasks, id]
   );
 
@@ -75,7 +81,7 @@ export default function AreaScreen() {
   const showMore = () => {
     ActionSheetIOS.showActionSheetWithOptions(
       {
-        options: ['Cancel', 'New Project', 'Rename Area', 'Delete Area'],
+        options: ['Cancel', 'New Project', 'Customize Area', 'Delete Area'],
         cancelButtonIndex: 0,
         destructiveButtonIndex: 3,
       },
@@ -83,21 +89,7 @@ export default function AreaScreen() {
         if (idx === 1) {
           promptNewProject();
         } else if (idx === 2) {
-          Alert.prompt(
-            'Rename Area',
-            undefined,
-            [
-              { text: 'Cancel', style: 'cancel' },
-              {
-                text: 'Save',
-                onPress: (name?: string) => {
-                  if (name?.trim()) void updateArea(area.id, name.trim());
-                },
-              },
-            ],
-            'plain-text',
-            area.name
-          );
+          setEditorVisible(true);
         } else if (idx === 3) {
           Alert.alert(
             'Delete Area?',
@@ -120,11 +112,13 @@ export default function AreaScreen() {
   };
 
   return (
-    <Screen onAdd={() => void startDraftTask({ areaId: area.id })}>
+    <Screen
+      onAdd={() => void startDraftTask({ areaId: area.id })}
+      dropDefaults={{ areaId: area.id }}
+    >
       <TaskScrollView contentContainerStyle={s.scroll}>
         <ScreenHeader
-          icon="cube-outline"
-          iconColor={p.inkTertiary}
+          leading={<AreaIcon icon={area.icon} color={area.color} size={34} />}
           title={area.name}
           onMore={showMore}
         />
@@ -185,6 +179,18 @@ export default function AreaScreen() {
           </>
         )}
       </TaskScrollView>
+
+      <AreaEditorModal
+        visible={editorVisible}
+        mode="edit"
+        initialName={area.name}
+        initialIcon={area.icon}
+        initialColor={area.color}
+        onClose={() => setEditorVisible(false)}
+        onSave={(val) => {
+          void updateArea(area.id, val);
+        }}
+      />
     </Screen>
   );
 }

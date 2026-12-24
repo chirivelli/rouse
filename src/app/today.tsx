@@ -11,6 +11,7 @@ import {
 } from '../components/Chrome';
 import { EmptyState } from '../components/EmptyState';
 import { TaskRow } from '../components/TaskRow';
+import { TodayCalendarIcon } from '../components/TodayCalendarIcon';
 import { useTasks } from '../store/taskStore';
 import { usePalette } from '../theme/theme';
 import type { TaskItem } from '../types/task';
@@ -91,7 +92,11 @@ export default function TodayScreen() {
   return (
     <Screen onAdd={() => void startDraftTask()}>
       <TaskScrollView contentContainerStyle={styles.scroll}>
-        <ScreenHeader icon="star" iconColor={p.star} title="Today" subtitle={subtitle} />
+        <ScreenHeader
+          leading={<TodayCalendarIcon size={28} color={p.star} day={new Date(now).getDate()} />}
+          title="Today"
+          subtitle={subtitle}
+        />
 
         {draftTask && (
           <TaskRow

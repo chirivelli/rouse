@@ -132,17 +132,21 @@ export default function TaskDetailScreen() {
   };
 
   const handleDelete = () => {
-    Alert.alert('Delete this to-do?', 'Any alarm set for it is cancelled too.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          await deleteTask(task.id);
-          goBack();
+    Alert.alert(
+      'Delete this to-do?',
+      'It will be moved to Deleted and any alarm set for it will be cancelled.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            await deleteTask(task.id);
+            goBack();
+          },
         },
-      },
-    ]);
+      ]
+    );
   };
 
   return (
