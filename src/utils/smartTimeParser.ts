@@ -573,13 +573,20 @@ export function parseSmartTime(
       } else if (pmDate.getTime() > now.getTime()) {
         // Still upcoming later today (PM)
         target.setHours(pmHour, clockPart.minute, 0, 0);
+      } else if (!datePart) {
+        // Both AM and PM have passed today and no explicit date was given — roll to tomorrow AM
+        target.setDate(target.getDate() + 1);
+        target.setHours(amHour, clockPart.minute, 0, 0);
       } else {
-        // Both AM and PM have passed today — keep today (PM, most recent) instead of rolling to tomorrow
+        // User explicitly said "today" — keep today PM
         target.setHours(pmHour, clockPart.minute, 0, 0);
       }
     } else {
-      // Explicit AM/PM or 24-hour time — keep exact date (even if in the past today)
       target.setHours(clockPart.hour, clockPart.minute, 0, 0);
+      // If no explicit date was given and the time has already passed today, default to tomorrow
+      if (!datePart && target.getTime() <= now.getTime()) {
+        target.setDate(target.getDate() + 1);
+      }
     }
   } else {
     // Default time when only a date is specified: 9:00 AM
