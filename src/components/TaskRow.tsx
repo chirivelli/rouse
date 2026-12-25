@@ -18,7 +18,7 @@ import {
 import { useTasks } from '../store/taskStore';
 import { depth, type Palette, usePalette } from '../theme/theme';
 import type { ChecklistItem, TaskItem } from '../types/task';
-import { effectiveTime, startOfDay } from '../utils/groups';
+import { effectiveAlertTime, effectiveTime, startOfDay } from '../utils/groups';
 import {
   formatDueLabel,
   formatTimeShort,
@@ -26,7 +26,7 @@ import {
   type HighlightSpan,
 } from '../utils/smartTimeParser';
 import { Checkbox } from './Checkbox';
-import { useDropRowRegistration, useEnsureVisible } from './Chrome';
+import { useDropRowRegistration, useEnsureVisible, useTaskDrag } from './Chrome';
 
 interface TaskRowProps {
   task: TaskItem;
@@ -38,6 +38,8 @@ interface TaskRowProps {
   showDate?: boolean;
   /** Hide the project/area subtitle (e.g., when already inside that project). */
   hideContext?: boolean;
+  /** Optional section key override for drag-and-drop grouping (defaults to task.headingId). */
+  sectionId?: string;
 }
 
 function makeChecklistId(): string {
@@ -51,6 +53,7 @@ export function TaskRow({
   onSnooze,
   showDate = false,
   hideContext = false,
+  sectionId,
 }: TaskRowProps) {
   const p = usePalette();
   const s = useMemo(() => makeStyles(p), [p]);
@@ -72,7 +75,9 @@ export function TaskRow({
   const cardRef = useRef<React.ComponentRef<typeof View>>(null);
   const rowRef = useRef<React.ComponentRef<typeof View>>(null);
 
-  const rowShiftY = useDropRowRegistration(task.id, rowRef, task.headingId);
+  const rowShiftY = useDropRowRegistration(task.id, rowRef, sectionId ?? task.headingId);
+  const { canDragTask, draggingTaskId, beginTaskDrag, endTaskDragIfUnclaimed } = useTaskDrag();
+  const isBeingDragged = draggingTaskId === task.id;
 
   const [draftTitle, setDraftTitle] = useState(task.title);
   const [draftNotes, setDraftNotes] = useState(task.notes ?? '');
@@ -127,8 +132,11 @@ export function TaskRow({
     }
     if (det) {
       patch.dueAt = det.dueAt;
+      patch.hasTime = det.hasExplicitTime;
       if (task.alertMode === 'none') {
-        patch.alertMode = settings.defaultAlertMode;
+        patch.alertMode = det.hasExplicitTime
+          ? settings.defaultAlertMode
+          : 'notification';
       }
     }
 
@@ -197,7 +205,9 @@ export function TaskRow({
 
   const now = Date.now();
   const time = effectiveTime(task);
-  const overdue = !task.completed && Boolean(time && time < now);
+  const alertTime = effectiveAlertTime(task, settings.defaultAllDayMinutes);
+  const taskHasTime = task.hasTime !== false;
+  const overdue = !task.completed && Boolean(alertTime && alertTime < now);
   const snoozed = !task.completed && Boolean(task.snoozedUntil && task.snoozedUntil > now);
 
   const expandThis = () => {
@@ -292,6 +302,7 @@ export function TaskRow({
 
   if (expanded) {
     const displayDue = detection?.dueAt ?? time;
+    const displayHasTime = detection ? detection.hasExplicitTime : taskHasTime;
     const alarmOn = task.alertMode === 'alarm';
 
     return (
@@ -413,7 +424,13 @@ export function TaskRow({
                   style={({ pressed }) => [s.dueTag, pressed && { opacity: 0.7 }]}
                 >
                   <Ionicons
-                    name={alarmOn ? 'alarm' : 'calendar-outline'}
+                    name={
+                      alarmOn
+                        ? 'alarm'
+                        : task.alertMode === 'notification'
+                          ? 'notifications'
+                          : 'calendar-outline'
+                    }
                     size={12}
                     color={alarmOn ? p.amberInk : p.blue}
                   />
@@ -424,7 +441,7 @@ export function TaskRow({
                     ]}
                     numberOfLines={1}
                   >
-                    {formatDueLabel(displayDue)}
+                    {formatDueLabel(displayDue, new Date(), displayHasTime)}
                   </Text>
                 </Pressable>
               ) : null}
@@ -484,20 +501,16 @@ export function TaskRow({
   }
 
   let meta: React.ReactNode = null;
-  if (task.completed && task.completedAt) {
-    meta = (
-      <Text style={[s.metaText, { color: p.inkTertiary }]}>
-        {formatDueLabel(task.completedAt)}
-      </Text>
-    );
-  } else if (time) {
-    const color = overdue
-      ? p.danger
-      : task.alertMode === 'alarm' || snoozed
-        ? p.amberInk
-        : task.alertMode === 'notification'
-          ? p.blue
-          : p.inkTertiary;
+  if (time) {
+    const color = task.completed
+      ? p.inkTertiary
+      : overdue
+        ? p.danger
+        : task.alertMode === 'alarm' || snoozed
+          ? p.amberInk
+          : task.alertMode === 'notification'
+            ? p.blue
+            : p.inkTertiary;
     const icon =
       task.alertMode === 'alarm'
         ? 'alarm'
@@ -505,7 +518,11 @@ export function TaskRow({
           ? 'notifications'
           : null;
     const differentDay = startOfDay(time) !== startOfDay(now);
-    const when = showDate || differentDay ? formatDueLabel(time) : formatTimeShort(time);
+    const when = !taskHasTime
+      ? formatDueLabel(time, new Date(), false)
+      : showDate || differentDay
+        ? formatDueLabel(time)
+        : formatTimeShort(time);
     meta = (
       <View style={s.metaRow}>
         {icon && <Ionicons name={icon} size={12} color={color} />}
@@ -516,19 +533,29 @@ export function TaskRow({
     );
   }
 
-  const hasNotes = Boolean(task.notes?.trim());
   const checklistCount = task.checklist?.length ?? 0;
+  const dragSubtitle = time
+    ? formatDueLabel(time, new Date(), taskHasTime)
+    : task.notes?.trim() || undefined;
 
   return (
     <Animated.View
       ref={rowRef}
       collapsable={false}
-      style={{ transform: [{ translateY: rowShiftY }] }}
+      style={{
+        transform: [{ translateY: rowShiftY }],
+        opacity: isBeingDragged ? 0 : 1,
+      }}
     >
       <Pressable
         onPress={expandThis}
-        onLongPress={showRowMenu}
-        delayLongPress={350}
+        onLongPress={
+          canDragTask
+            ? () => beginTaskDrag?.(task, rowRef.current, dragSubtitle)
+            : showRowMenu
+        }
+        onPressOut={canDragTask ? () => endTaskDragIfUnclaimed?.() : undefined}
+        delayLongPress={canDragTask ? 220 : 350}
         style={({ pressed }) => [
           s.row,
           dimmed && s.rowDimmed,
@@ -550,20 +577,20 @@ export function TaskRow({
           >
             {task.title}
           </Text>
-          {(hasNotes || checklistCount > 0) && (
+          {checklistCount > 0 && (
             <View style={s.inlineIndicators}>
-              {hasNotes && (
-                <Ionicons name="document-text-outline" size={13} color={p.inkTertiary} />
-              )}
-              {checklistCount > 0 && (
-                <Ionicons name="list-outline" size={14} color={p.inkTertiary} />
-              )}
+              <Ionicons name="list-outline" size={14} color={p.inkTertiary} />
             </View>
           )}
         </View>
         {contextLabel ? (
           <Text style={s.context} numberOfLines={1}>
             {contextLabel}
+          </Text>
+        ) : null}
+        {task.notes?.trim() ? (
+          <Text style={s.notes} numberOfLines={2}>
+            {task.notes.trim()}
           </Text>
         ) : null}
         {meta}
@@ -643,6 +670,7 @@ function makeStyles(p: Palette) {
       opacity: 0.75,
     },
     context: { fontSize: 13, color: p.inkTertiary },
+    notes: { fontSize: 13, lineHeight: 18, color: p.inkTertiary },
     metaRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
     metaText: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
     snooze: {

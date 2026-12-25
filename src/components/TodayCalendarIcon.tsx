@@ -100,6 +100,92 @@ export function TodayCalendarIcon({
   );
 }
 
+/**
+ * Matching sibling calendar icon for Upcoming: same binding pins, solid header bar,
+ * and crisp border as TodayCalendarIcon, with a subtle 3x2 dot grid inside.
+ */
+export function UpcomingCalendarIcon({
+  size = 24,
+  color,
+}: {
+  size?: number;
+  color?: string;
+}) {
+  const p = usePalette();
+  const tint = color ?? p.star;
+
+  const box = Math.round(size * 0.88);
+  const radius = Math.max(4, Math.round(box * 0.24));
+  const headerH = Math.max(5, Math.round(box * 0.28));
+  const ringW = Math.max(2, Math.round(box * 0.1));
+  const ringH = Math.max(3, Math.round(box * 0.16));
+  const dotSize = Math.max(2, Math.round(box * 0.12));
+  const dotGap = Math.max(2, Math.round(box * 0.11));
+
+  return (
+    <View style={[styles.outer, { width: size, height: size }]}>
+      <View
+        style={[
+          styles.ringsRow,
+          {
+            width: Math.round(box * 0.56),
+            top: Math.max(0, Math.round((size - box) / 2) - Math.round(ringH * 0.35)),
+          },
+        ]}
+      >
+        <View
+          style={{
+            width: ringW,
+            height: ringH,
+            borderRadius: ringW / 2,
+            backgroundColor: tint,
+          }}
+        />
+        <View
+          style={{
+            width: ringW,
+            height: ringH,
+            borderRadius: ringW / 2,
+            backgroundColor: tint,
+          }}
+        />
+      </View>
+
+      <View
+        style={[
+          styles.frame,
+          {
+            width: box,
+            height: box,
+            borderRadius: radius,
+            borderColor: tint,
+            borderWidth: Math.max(1.5, box * 0.08),
+          },
+        ]}
+      >
+        <View style={{ height: headerH, backgroundColor: tint }} />
+        <View style={[styles.dotsBody, { gap: dotGap }]}>
+          {[0, 1].map((row) => (
+            <View key={row} style={[styles.dotsRow, { gap: dotGap }]}>
+              {[0, 1, 2].map((col) => (
+                <View
+                  key={col}
+                  style={{
+                    width: dotSize,
+                    height: dotSize,
+                    borderRadius: dotSize / 2,
+                    backgroundColor: tint,
+                  }}
+                />
+              ))}
+            </View>
+          ))}
+        </View>
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   outer: {
     alignItems: 'center',
@@ -116,6 +202,16 @@ const styles = StyleSheet.create({
   },
   body: {
     flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dotsBody: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dotsRow: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
   },
