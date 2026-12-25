@@ -1,7 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import {
-  ActionSheetIOS,
   Alert,
   Pressable,
   StyleSheet,
@@ -11,13 +10,20 @@ import {
 
 import { AreaEditorModal } from '../../components/AreaEditorModal';
 import { AreaIcon } from '../../components/AreaIcon';
-import { Screen, ScreenHeader, SectionHeading, TaskScrollView } from '../../components/Chrome';
+import {
+  type GlassMenuItem,
+  Screen,
+  ScreenHeader,
+  SectionHeading,
+  TaskScrollView,
+} from '../../components/Chrome';
 import { EmptyState } from '../../components/EmptyState';
 import { ProjectRing } from '../../components/ProjectRing';
 import { TaskRow } from '../../components/TaskRow';
 import { useTasks } from '../../store/taskStore';
 import { type Palette, usePalette } from '../../theme/theme';
 import { projectProgress } from '../../utils/groups';
+import { useSessionCompleted } from '../../utils/useSessionCompleted';
 
 export default function AreaScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -37,6 +43,7 @@ export default function AreaScreen() {
 
   const area = useMemo(() => areas.find((a) => a.id === id), [areas, id]);
   const [editorVisible, setEditorVisible] = useState(false);
+  const { retainedIds, handleToggle } = useSessionCompleted();
 
   const areaProjects = useMemo(
     () => projects.filter((pr) => pr.areaId === id && !pr.completed),
@@ -46,9 +53,13 @@ export default function AreaScreen() {
   const directTasks = useMemo(
     () =>
       tasks.filter(
-        (t) => t.areaId === id && !t.projectId && !t.completed && !t.deletedAt
+        (t) =>
+          t.areaId === id &&
+          !t.projectId &&
+          !t.deletedAt &&
+          (!t.completed || retainedIds.has(t.id))
       ),
-    [tasks, id]
+    [tasks, id, retainedIds]
   );
 
   if (!area) {
@@ -78,38 +89,40 @@ export default function AreaScreen() {
     );
   };
 
-  const showMore = () => {
-    ActionSheetIOS.showActionSheetWithOptions(
-      {
-        options: ['Cancel', 'New Project', 'Customize Area', 'Delete Area'],
-        cancelButtonIndex: 0,
-        destructiveButtonIndex: 3,
-      },
-      (idx) => {
-        if (idx === 1) {
-          promptNewProject();
-        } else if (idx === 2) {
-          setEditorVisible(true);
-        } else if (idx === 3) {
-          Alert.alert(
-            'Delete Area?',
-            'Projects and tasks inside will remain in your lists.',
-            [
-              { text: 'Cancel', style: 'cancel' },
-              {
-                text: 'Delete',
-                style: 'destructive',
-                onPress: async () => {
-                  await deleteArea(area.id);
-                  router.back();
-                },
+  const areaMenuItems: GlassMenuItem[] = [
+    {
+      label: 'New Project',
+      icon: 'add-circle-outline',
+      onPress: promptNewProject,
+    },
+    {
+      label: 'Customize Area',
+      icon: 'color-palette-outline',
+      onPress: () => setEditorVisible(true),
+    },
+    {
+      label: 'Delete Area',
+      icon: 'trash-outline',
+      destructive: true,
+      onPress: () => {
+        Alert.alert(
+          'Delete Area?',
+          'Projects and tasks inside will remain in your lists.',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Delete',
+              style: 'destructive',
+              onPress: async () => {
+                await deleteArea(area.id);
+                router.back();
               },
-            ]
-          );
-        }
-      }
-    );
-  };
+            },
+          ]
+        );
+      },
+    },
+  ];
 
   return (
     <Screen
@@ -120,7 +133,7 @@ export default function AreaScreen() {
         <ScreenHeader
           leading={<AreaIcon icon={area.icon} color={area.color} size={34} />}
           title={area.name}
-          onMore={showMore}
+          moreMenu={areaMenuItems}
         />
 
         {areaProjects.length === 0 && directTasks.length === 0 ? (
@@ -166,7 +179,7 @@ export default function AreaScreen() {
                       task={t}
                       hideContext
                       showDate
-                      onToggle={() => void toggleComplete(t.id)}
+                      onToggle={() => handleToggle(t.id, t.completed, toggleComplete)}
                       onPress={() =>
                         router.push({ pathname: '/task/[id]', params: { id: t.id } })
                       }

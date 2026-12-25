@@ -8,11 +8,13 @@ import { TaskRow } from '../components/TaskRow';
 import { useTasks } from '../store/taskStore';
 import { usePalette } from '../theme/theme';
 import { selectAllOpen } from '../utils/groups';
+import { useSessionCompleted } from '../utils/useSessionCompleted';
 
 export default function AllTasksScreen() {
   const p = usePalette();
   const { tasks, startDraftTask, toggleComplete, snoozeTask } = useTasks();
-  const items = useMemo(() => selectAllOpen(tasks), [tasks]);
+  const { retainedIds, handleToggle } = useSessionCompleted();
+  const items = useMemo(() => selectAllOpen(tasks, retainedIds), [tasks, retainedIds]);
 
   return (
     <Screen onAdd={() => void startDraftTask()}>
@@ -31,7 +33,7 @@ export default function AllTasksScreen() {
                 key={t.id}
                 task={t}
                 showDate
-                onToggle={() => void toggleComplete(t.id)}
+                onToggle={() => handleToggle(t.id, t.completed, toggleComplete)}
                 onPress={() => router.push({ pathname: '/task/[id]', params: { id: t.id } })}
                 onSnooze={() => void snoozeTask(t.id)}
               />

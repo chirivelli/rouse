@@ -17,14 +17,16 @@ import { usePalette } from '../theme/theme';
 import type { TaskItem } from '../types/task';
 import { selectToday } from '../utils/groups';
 import { useNow } from '../utils/useNow';
+import { useSessionCompleted } from '../utils/useSessionCompleted';
 
 const open = (id: string) => router.push({ pathname: '/task/[id]', params: { id } });
 
 export default function TodayScreen() {
   const p = usePalette();
-  const { tasks, draftTaskId, startDraftTask, toggleComplete, snoozeTask } = useTasks();
+  const { tasks, settings, draftTaskId, startDraftTask, toggleComplete, snoozeTask } = useTasks();
 
   const now = useNow(15_000);
+  const { retainedIds, handleToggle } = useSessionCompleted();
   const draftTask = useMemo(
     () => (draftTaskId ? tasks.find((t) => t.id === draftTaskId) : undefined),
     [tasks, draftTaskId]
@@ -33,7 +35,16 @@ export default function TodayScreen() {
     () => (draftTaskId ? tasks.filter((t) => t.id !== draftTaskId) : tasks),
     [tasks, draftTaskId]
   );
-  const today = useMemo(() => selectToday(nonDraftTasks, now), [nonDraftTasks, now]);
+  const today = useMemo(
+    () =>
+      selectToday(
+        nonDraftTasks,
+        now,
+        retainedIds,
+        settings.defaultAllDayMinutes
+      ),
+    [nonDraftTasks, now, retainedIds, settings.defaultAllDayMinutes]
+  );
 
   const subtitle = new Date().toLocaleDateString([], {
     weekday: 'long',
@@ -93,20 +104,10 @@ export default function TodayScreen() {
     <Screen onAdd={() => void startDraftTask()}>
       <TaskScrollView contentContainerStyle={styles.scroll}>
         <ScreenHeader
-          leading={<TodayCalendarIcon size={28} color={p.star} day={new Date(now).getDate()} />}
+          leading={<TodayCalendarIcon size={28} color={p.danger} day={new Date(now).getDate()} />}
           title="Today"
           subtitle={subtitle}
         />
-
-        {draftTask && (
-          <TaskRow
-            key={draftTask.id}
-            task={draftTask}
-            onToggle={() => void toggleComplete(draftTask.id)}
-            onPress={() => open(draftTask.id)}
-            onSnooze={() => void snoozeTask(draftTask.id)}
-          />
-        )}
 
         {!hasAny && !draftTask ? (
           <EmptyState
@@ -115,27 +116,38 @@ export default function TodayScreen() {
             showExamples
           />
         ) : (
-          sections.map((sec) =>
-            sec.items.length > 0 ? (
-              <React.Fragment key={sec.key}>
-                <SectionHeading
-                  icon={sec.icon}
-                  iconColor={sec.iconColor}
-                  color={sec.color}
-                  title={sec.title}
-                />
-                {sec.items.map((t) => (
-                  <TaskRow
-                    key={t.id}
-                    task={t}
-                    onToggle={() => void toggleComplete(t.id)}
-                    onPress={() => open(t.id)}
-                    onSnooze={() => void snoozeTask(t.id)}
+          <>
+            {sections.map((sec) =>
+              sec.items.length > 0 ? (
+                <React.Fragment key={sec.key}>
+                  <SectionHeading
+                    icon={sec.icon}
+                    iconColor={sec.iconColor}
+                    color={sec.color}
+                    title={sec.title}
                   />
-                ))}
-              </React.Fragment>
-            ) : null
-          )
+                  {sec.items.map((t) => (
+                    <TaskRow
+                      key={t.id}
+                      task={t}
+                      onToggle={() => handleToggle(t.id, t.completed, toggleComplete)}
+                      onPress={() => open(t.id)}
+                      onSnooze={() => void snoozeTask(t.id)}
+                    />
+                  ))}
+                </React.Fragment>
+              ) : null
+            )}
+            {draftTask && (
+              <TaskRow
+                key={draftTask.id}
+                task={draftTask}
+                onToggle={() => handleToggle(draftTask.id, draftTask.completed, toggleComplete)}
+                onPress={() => open(draftTask.id)}
+                onSnooze={() => void snoozeTask(draftTask.id)}
+              />
+            )}
+          </>
         )}
       </TaskScrollView>
     </Screen>

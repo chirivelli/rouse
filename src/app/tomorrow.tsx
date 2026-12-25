@@ -5,23 +5,24 @@ import { StyleSheet, View } from 'react-native';
 import { Screen, ScreenHeader, TaskScrollView } from '../components/Chrome';
 import { EmptyState } from '../components/EmptyState';
 import { TaskRow } from '../components/TaskRow';
+import { TodayCalendarIcon } from '../components/TodayCalendarIcon';
 import { useTasks } from '../store/taskStore';
-import { usePalette } from '../theme/theme';
 import { selectTomorrow } from '../utils/groups';
 import { useNow } from '../utils/useNow';
+import { useSessionCompleted } from '../utils/useSessionCompleted';
 
 export default function TomorrowScreen() {
-  const p = usePalette();
   const { tasks, draftTaskId, startDraftTask, toggleComplete, snoozeTask } = useTasks();
   const now = useNow(15_000);
+  const { retainedIds, handleToggle } = useSessionCompleted();
 
   const draftTask = useMemo(
     () => (draftTaskId ? tasks.find((t) => t.id === draftTaskId) : undefined),
     [tasks, draftTaskId]
   );
   const items = useMemo(
-    () => selectTomorrow(tasks, now).filter((t) => t.id !== draftTaskId),
-    [tasks, now, draftTaskId]
+    () => selectTomorrow(tasks, now, retainedIds).filter((t) => t.id !== draftTaskId),
+    [tasks, now, retainedIds, draftTaskId]
   );
 
   const tomorrowDate = new Date(now + 24 * 60 * 60 * 1000);
@@ -40,18 +41,17 @@ export default function TomorrowScreen() {
   return (
     <Screen onAdd={handleAdd}>
       <TaskScrollView contentContainerStyle={styles.scroll}>
-        <ScreenHeader icon="sunny" iconColor={p.amber} title="Tomorrow" subtitle={subtitle} />
-        {draftTask && (
-          <View style={styles.list}>
-            <TaskRow
-              key={draftTask.id}
-              task={draftTask}
-              onToggle={() => void toggleComplete(draftTask.id)}
-              onPress={() => router.push({ pathname: '/task/[id]', params: { id: draftTask.id } })}
-              onSnooze={() => void snoozeTask(draftTask.id)}
+        <ScreenHeader
+          leading={
+            <TodayCalendarIcon
+              size={28}
+              color="#AF52DE"
+              day={tomorrowDate.getDate()}
             />
-          </View>
-        )}
+          }
+          title="Tomorrow"
+          subtitle={subtitle}
+        />
         {items.length === 0 && !draftTask ? (
           <EmptyState
             title="Nothing scheduled for tomorrow"
@@ -63,11 +63,20 @@ export default function TomorrowScreen() {
               <TaskRow
                 key={t.id}
                 task={t}
-                onToggle={() => void toggleComplete(t.id)}
+                onToggle={() => handleToggle(t.id, t.completed, toggleComplete)}
                 onPress={() => router.push({ pathname: '/task/[id]', params: { id: t.id } })}
                 onSnooze={() => void snoozeTask(t.id)}
               />
             ))}
+            {draftTask && (
+              <TaskRow
+                key={draftTask.id}
+                task={draftTask}
+                onToggle={() => handleToggle(draftTask.id, draftTask.completed, toggleComplete)}
+                onPress={() => router.push({ pathname: '/task/[id]', params: { id: draftTask.id } })}
+                onSnooze={() => void snoozeTask(draftTask.id)}
+              />
+            )}
           </View>
         )}
       </TaskScrollView>

@@ -1,17 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo } from 'react';
 import {
-  ActionSheetIOS,
   Alert,
   LayoutAnimation,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 
-import { Screen, ScreenHeader, TaskScrollView } from '../components/Chrome';
+import { type GlassMenuItem, Screen, ScreenHeader, TaskScrollView } from '../components/Chrome';
 import { EmptyState } from '../components/EmptyState';
 import { useTasks } from '../store/taskStore';
 import { type Palette, usePalette } from '../theme/theme';
@@ -42,23 +40,17 @@ export default function DeletedScreen() {
     );
   };
 
-  const showMore = () => {
-    if (items.length === 0) return;
-    if (Platform.OS === 'ios') {
-      ActionSheetIOS.showActionSheetWithOptions(
-        {
-          options: ['Cancel', 'Empty Deleted'],
-          cancelButtonIndex: 0,
-          destructiveButtonIndex: 1,
-        },
-        (idx) => {
-          if (idx === 1) confirmEmpty();
-        }
-      );
-    } else {
-      confirmEmpty();
-    }
-  };
+  const deletedMenu: GlassMenuItem[] | undefined =
+    items.length > 0
+      ? [
+          {
+            label: 'Empty Deleted',
+            icon: 'trash-outline',
+            destructive: true,
+            onPress: confirmEmpty,
+          },
+        ]
+      : undefined;
 
   const handleRestore = (id: string) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -90,7 +82,7 @@ export default function DeletedScreen() {
           icon="trash"
           iconColor={p.danger}
           title="Deleted"
-          onMore={items.length > 0 ? showMore : undefined}
+          moreMenu={deletedMenu}
         />
 
         {items.length === 0 ? (
