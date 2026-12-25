@@ -1,12 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { router, type Href } from 'expo-router';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
-  ActionSheetIOS,
   Alert,
+  Animated,
   LayoutAnimation,
-  Platform,
+  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,21 +17,27 @@ import {
 import { AlarmTray } from '../components/AlarmTray';
 import { AreaEditorModal } from '../components/AreaEditorModal';
 import { AreaIcon } from '../components/AreaIcon';
-import { CircleButton, type IconName, Screen } from '../components/Chrome';
+import {
+  CircleButton,
+  GlassActionGroup,
+  type IconName,
+  Screen,
+  useDropHeadingRegistration,
+  useDropRowRegistration,
+} from '../components/Chrome';
 import { ProjectRing } from '../components/ProjectRing';
-import { TodayCalendarIcon } from '../components/TodayCalendarIcon';
+import { QuickFindModal } from '../components/QuickFindModal';
+import { TodayCalendarIcon, UpcomingCalendarIcon } from '../components/TodayCalendarIcon';
 import { useTasks } from '../store/taskStore';
 import { blueGradient, depth, type Palette, usePalette } from '../theme/theme';
-import type { AreaItem, SmartListId } from '../types/task';
+import type { AreaItem, SmartListConfig, SmartListId } from '../types/task';
 import {
-  areaOpenCount,
   projectProgress,
   selectAllOpen,
-  selectAnytime,
   selectArmed,
   selectDeleted,
   selectInbox,
-  selectLogbook,
+  selectCompleted,
   selectNextAlarm,
   selectToday,
   selectTomorrow,
@@ -61,29 +67,29 @@ const SMART_LIST_META: Record<SmartListId, SmartListMeta> = {
     label: 'Today',
     icon: 'star',
     href: '/today',
-    color: (p) => p.star,
+    color: (p) => p.danger,
   },
   upcoming: {
     id: 'upcoming',
     label: 'Upcoming',
-    icon: 'calendar',
+    icon: 'calendar-outline',
     href: '/upcoming',
-    color: (p) => p.upcoming,
+    color: (p) => p.star,
   },
   completed: {
     id: 'completed',
     label: 'Completed',
     icon: 'checkmark-circle',
-    href: '/logbook',
-    color: (p) => p.logbook,
+    href: '/completed',
+    color: (p) => p.completed,
     mutedCount: true,
   },
   tomorrow: {
     id: 'tomorrow',
     label: 'Tomorrow',
-    icon: 'sunny',
+    icon: 'calendar',
     href: '/tomorrow',
-    color: (p) => p.amber,
+    color: () => '#AF52DE',
   },
   all: {
     id: 'all',
@@ -98,13 +104,6 @@ const SMART_LIST_META: Record<SmartListId, SmartListMeta> = {
     icon: 'alarm',
     href: '/alarms',
     color: (p) => p.danger,
-  },
-  anytime: {
-    id: 'anytime',
-    label: 'Anytime',
-    icon: 'albums',
-    href: '/anytime',
-    color: (p) => p.anytime,
   },
   deleted: {
     id: 'deleted',
@@ -133,6 +132,8 @@ export default function HomeScreen() {
 
   const [collapsedAreas, setCollapsedAreas] = useState<Record<string, boolean>>({});
   const [editing, setEditing] = useState(false);
+  const [reorderingSmartLists, setReorderingSmartLists] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [areaModal, setAreaModal] = useState<{
     visible: boolean;
     mode: 'create' | 'edit';
@@ -141,9 +142,10 @@ export default function HomeScreen() {
 
   const now = useNow(15_000);
   const todayDayNum = new Date(now).getDate();
+  const tomorrowDayNum = new Date(now + 24 * 60 * 60 * 1000).getDate();
 
   const counts = useMemo(() => {
-    const today = selectToday(tasks, now);
+    const today = selectToday(tasks, now, undefined, settings.defaultAllDayMinutes);
     const todayTotal =
       today.overdue.length +
       today.morning.length +
@@ -155,15 +157,14 @@ export default function HomeScreen() {
       inbox: selectInbox(tasks).length,
       today: todayTotal,
       upcoming: selectUpcoming(tasks, now).reduce((n, g) => n + g.items.length, 0),
-      completed: selectLogbook(tasks).length,
+      completed: selectCompleted(tasks).length,
       tomorrow: selectTomorrow(tasks, now).length,
       all: selectAllOpen(tasks).length,
       alarms: selectArmed(tasks).length,
-      anytime: selectAnytime(tasks).length,
       deleted: selectDeleted(tasks).length,
       next: selectNextAlarm(tasks, now),
     };
-  }, [tasks, now]);
+  }, [tasks, now, settings.defaultAllDayMinutes]);
 
   const activeProjects = useMemo(
     () => projects.filter((pr) => !pr.completed),
@@ -175,14 +176,15 @@ export default function HomeScreen() {
     [activeProjects]
   );
 
-  const enabledSmartListRows = useMemo(() => {
-    const enabled = settings.smartLists.filter((item) => item.enabled);
-    const rows: typeof enabled[] = [];
-    for (let i = 0; i < enabled.length; i += 2) {
-      rows.push(enabled.slice(i, i + 2));
-    }
-    return rows;
-  }, [settings.smartLists]);
+  const visibleSmartLists = useMemo(
+    () => settings.smartLists.filter((item) => Boolean(SMART_LIST_META[item.id])),
+    [settings.smartLists]
+  );
+
+  const enabledSmartLists = useMemo(
+    () => visibleSmartLists.filter((item) => item.enabled),
+    [visibleSmartLists]
+  );
 
   const toggleEditMode = () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -199,14 +201,19 @@ export default function HomeScreen() {
     void updateSettings({ smartLists: next });
   };
 
-  const moveSmartList = (index: number, direction: -1 | 1) => {
-    const target = index + direction;
-    if (target < 0 || target >= settings.smartLists.length) return;
-    void Haptics.selectionAsync();
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    const next = [...settings.smartLists];
-    const [moved] = next.splice(index, 1);
-    next.splice(target, 0, moved);
+  const reorderSmartList = (fromIndex: number, toIndex: number) => {
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= visibleSmartLists.length ||
+      toIndex >= visibleSmartLists.length
+    ) {
+      return;
+    }
+    const next = [...visibleSmartLists];
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
     void updateSettings({ smartLists: next });
   };
 
@@ -245,24 +252,6 @@ export default function HomeScreen() {
     setAreaModal({ visible: true, mode: 'edit', area });
   };
 
-  const showNewListMenu = () => {
-    if (Platform.OS === 'ios') {
-      ActionSheetIOS.showActionSheetWithOptions(
-        {
-          title: 'New List',
-          options: ['Cancel', 'New Area', 'New Project'],
-          cancelButtonIndex: 0,
-        },
-        (idx) => {
-          if (idx === 1) openNewAreaModal();
-          else if (idx === 2) promptNewProject();
-        }
-      );
-    } else {
-      openNewAreaModal();
-    }
-  };
-
   const dateLabel = new Date().toLocaleDateString([], {
     weekday: 'long',
     day: 'numeric',
@@ -275,8 +264,20 @@ export default function HomeScreen() {
         void startDraftTask();
         router.push('/inbox');
       }}
+      leftTarget={{
+        icon: 'cube-outline',
+        label: 'New\nArea',
+        onDrop: openNewAreaModal,
+      }}
+      onListDrop={(slot) => {
+        promptNewProject(slot.headingId);
+      }}
     >
-      <ScrollView contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={s.scroll}
+        showsVerticalScrollIndicator={false}
+        scrollEnabled={!reorderingSmartLists}
+      >
         <View style={s.topBar}>
           <Text style={s.date}>{dateLabel}</Text>
           <View style={s.topActions}>
@@ -291,7 +292,15 @@ export default function HomeScreen() {
                 <Text style={s.doneBtnText}>Done</Text>
               </Pressable>
             ) : (
-              <>
+              <GlassActionGroup spacing={8}>
+                <CircleButton
+                  icon="search"
+                  label="Search"
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    setSearchOpen(true);
+                  }}
+                />
                 <CircleButton
                   icon="options-outline"
                   label="Edit Home"
@@ -302,7 +311,7 @@ export default function HomeScreen() {
                   label="Settings"
                   onPress={() => router.push('/settings')}
                 />
-              </>
+              </GlassActionGroup>
             )}
           </View>
         </View>
@@ -314,288 +323,131 @@ export default function HomeScreen() {
           onOpen={(id) => router.push({ pathname: '/task/[id]', params: { id } })}
         />
 
-        {/* Smart Lists: 2-column pill grid (normal) or reorder/toggle card (edit mode) */}
+        {/* Smart Lists: Things 3 vertical rows (normal) or reorder/toggle card (edit mode) */}
         {editing ? (
           <View style={s.editSection}>
             <Text style={s.editHint}>
-              Toggle smart lists and reorder how pills appear on Home.
+              Toggle smart lists and drag handles to reorder.
             </Text>
-            <View style={s.groupedCard}>
-              {settings.smartLists.map((item, idx) => {
-                const meta = SMART_LIST_META[item.id];
-                const isFirst = idx === 0;
-                const isLast = idx === settings.smartLists.length - 1;
-                return (
-                  <React.Fragment key={item.id}>
-                    {idx > 0 && <View style={s.cardDivider} />}
-                    <View style={s.editRow}>
-                      <Pressable
-                        onPress={() => toggleSmartList(item.id)}
-                        hitSlop={8}
-                        accessibilityRole="checkbox"
-                        accessibilityState={{ checked: item.enabled }}
-                        style={s.editToggle}
-                      >
-                        <Ionicons
-                          name={item.enabled ? 'checkmark-circle' : 'ellipse-outline'}
-                          size={24}
-                          color={item.enabled ? p.blue : p.checkbox}
-                        />
-                      </Pressable>
-
-                      <Pressable
-                        onPress={() => toggleSmartList(item.id)}
-                        style={[s.editLabelWrap, !item.enabled && s.editDisabled]}
-                      >
-                        {item.id === 'today' ? (
-                          <TodayCalendarIcon size={20} color={meta.color(p)} day={todayDayNum} />
-                        ) : (
-                          <Ionicons name={meta.icon} size={20} color={meta.color(p)} />
-                        )}
-                        <Text style={s.editRowLabel}>{meta.label}</Text>
-                      </Pressable>
-
-                      <View style={s.reorderBtns}>
-                        <Pressable
-                          onPress={() => moveSmartList(idx, -1)}
-                          disabled={isFirst}
-                          hitSlop={6}
-                          accessibilityLabel={`Move ${meta.label} up`}
-                          style={[s.reorderBtn, isFirst && s.reorderBtnDisabled]}
-                        >
-                          <Ionicons name="chevron-up" size={16} color={p.inkSecondary} />
-                        </Pressable>
-                        <Pressable
-                          onPress={() => moveSmartList(idx, 1)}
-                          disabled={isLast}
-                          hitSlop={6}
-                          accessibilityLabel={`Move ${meta.label} down`}
-                          style={[s.reorderBtn, isLast && s.reorderBtnDisabled]}
-                        >
-                          <Ionicons name="chevron-down" size={16} color={p.inkSecondary} />
-                        </Pressable>
-                      </View>
-                    </View>
-                  </React.Fragment>
-                );
-              })}
-            </View>
+            <SmartListReorderCard
+              items={visibleSmartLists}
+              todayDayNum={todayDayNum}
+              tomorrowDayNum={tomorrowDayNum}
+              onToggle={toggleSmartList}
+              onReorder={reorderSmartList}
+              onDragActiveChange={setReorderingSmartLists}
+              palette={p}
+              styles={s}
+            />
           </View>
         ) : (
-          <View style={s.pillGrid}>
-            {enabledSmartListRows.map((row, rowIdx) => (
-              <View key={rowIdx} style={s.pillRow}>
-                {row.map((item) => {
-                  const meta = SMART_LIST_META[item.id];
-                  const count = counts[item.id];
+          <View style={s.smartListGroup}>
+            {enabledSmartLists.map((item) => {
+              const meta = SMART_LIST_META[item.id];
+              const count = counts[item.id];
 
+              return (
+                <Pressable
+                  key={item.id}
+                  onPress={() => router.push(meta.href)}
+                  onLongPress={toggleEditMode}
+                  delayLongPress={350}
+                  style={({ pressed }) => [
+                    s.thingsRow,
+                    pressed && { backgroundColor: p.blueSoft },
+                  ]}
+                >
+                  <View style={s.thingsIconSlot}>
+                    {item.id === 'today' ? (
+                      <TodayCalendarIcon size={22} color={meta.color(p)} day={todayDayNum} />
+                    ) : item.id === 'tomorrow' ? (
+                      <TodayCalendarIcon size={22} color={meta.color(p)} day={tomorrowDayNum} />
+                    ) : item.id === 'upcoming' ? (
+                      <UpcomingCalendarIcon size={22} color={meta.color(p)} />
+                    ) : (
+                      <Ionicons name={meta.icon} size={22} color={meta.color(p)} />
+                    )}
+                  </View>
+                  <Text style={s.smartRowLabel} numberOfLines={1}>
+                    {meta.label}
+                  </Text>
+                  {count > 0 && !meta.mutedCount ? (
+                    <Text style={s.count}>{count}</Text>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+
+        {/* Areas & Projects (Things 3 layout) */}
+        {(areas.length > 0 || standaloneProjects.length > 0) && (
+          <View style={s.sectionDivider} />
+        )}
+
+        {standaloneProjects.length > 0 && (
+          <View style={s.standaloneBlock}>
+            {standaloneProjects.map((pr) => {
+              const prog = projectProgress(tasks, pr.id);
+              return (
+                <HomeProjectRow
+                  key={pr.id}
+                  id={pr.id}
+                  name={pr.name}
+                  ratio={prog.ratio}
+                  styles={s}
+                  pressedBg={p.blueSoft}
+                />
+              );
+            })}
+          </View>
+        )}
+
+        {areas.map((area, areaIdx) => {
+          const areaProjects = activeProjects.filter((pr) => pr.areaId === area.id);
+          const collapsed = Boolean(collapsedAreas[area.id]);
+
+          return (
+            <View key={area.id} style={s.areaBlock}>
+              <HomeAreaRow
+                area={area}
+                showTopDivider={areaIdx > 0 || standaloneProjects.length > 0}
+                editing={editing}
+                hasProjects={areaProjects.length > 0}
+                collapsed={collapsed}
+                onToggleCollapse={() => toggleArea(area.id)}
+                onOpen={() =>
+                  router.push({ pathname: '/area/[id]', params: { id: area.id } })
+                }
+                onEdit={() => openEditAreaModal(area)}
+                styles={s}
+                palette={p}
+              />
+
+              {!collapsed &&
+                areaProjects.map((pr) => {
+                  const prog = projectProgress(tasks, pr.id);
                   return (
-                    <Pressable
-                      key={item.id}
-                      onPress={() => router.push(meta.href)}
-                      onLongPress={toggleEditMode}
-                      delayLongPress={350}
-                      style={({ pressed }) => [
-                        s.pillCard,
-                        pressed && s.pillCardPressed,
-                      ]}
-                    >
-                      <View style={s.pillTopRow}>
-                        {item.id === 'today' ? (
-                          <TodayCalendarIcon size={24} color={meta.color(p)} day={todayDayNum} />
-                        ) : (
-                          <Ionicons name={meta.icon} size={24} color={meta.color(p)} />
-                        )}
-                        <View style={s.pillCountWrap}>
-                          {meta.mutedCount ? (
-                            count > 0 ? (
-                              <Text style={s.pillCountMuted}>{count}</Text>
-                            ) : null
-                          ) : (
-                            <Text style={s.pillCount}>{count}</Text>
-                          )}
-                        </View>
-                      </View>
-                      <Text style={s.pillLabel} numberOfLines={1}>
-                        {meta.label}
-                      </Text>
-                    </Pressable>
+                    <HomeProjectRow
+                      key={pr.id}
+                      id={pr.id}
+                      areaId={area.id}
+                      name={pr.name}
+                      ratio={prog.ratio}
+                      styles={s}
+                      pressedBg={p.blueSoft}
+                    />
                   );
                 })}
-                {row.length === 1 && <View style={s.pillSpacer} />}
-              </View>
-            ))}
-          </View>
-        )}
-
-        {/* My Lists section (Areas & Projects in Reminders hierarchy) */}
-        <View style={s.listsHeader}>
-          <Text style={s.listsTitle}>My Lists</Text>
-          <Pressable
-            onPress={showNewListMenu}
-            hitSlop={8}
-            style={({ pressed }) => [s.addListBtn, pressed && { opacity: 0.6 }]}
-          >
-            <Ionicons name="add" size={17} color={p.blueHeading} />
-            <Text style={s.addListText}>New List</Text>
-          </Pressable>
-        </View>
-
-        {areas.length > 0 || standaloneProjects.length > 0 ? (
-          <View style={s.groupedCard}>
-            {areas.map((area, areaIdx) => {
-              const areaProjects = activeProjects.filter((pr) => pr.areaId === area.id);
-              const collapsed = Boolean(collapsedAreas[area.id]);
-              const openCount = areaOpenCount(tasks, area.id);
-
-              return (
-                <React.Fragment key={area.id}>
-                  {areaIdx > 0 && <View style={s.cardDividerInset} />}
-                  <Pressable
-                    onPress={() =>
-                      editing
-                        ? openEditAreaModal(area)
-                        : router.push({ pathname: '/area/[id]', params: { id: area.id } })
-                    }
-                    onLongPress={() => openEditAreaModal(area)}
-                    delayLongPress={350}
-                    style={({ pressed }) => [
-                      s.listRow,
-                      pressed && { backgroundColor: p.blueSoft },
-                    ]}
-                  >
-                    <AreaIcon icon={area.icon} color={area.color} size={30} />
-                    <Text style={s.areaLabel} numberOfLines={1}>
-                      {area.name}
-                    </Text>
-
-                    {editing ? (
-                      <Pressable
-                        onPress={() => openEditAreaModal(area)}
-                        hitSlop={8}
-                        style={s.editAreaPill}
-                      >
-                        <Ionicons name="color-palette-outline" size={14} color={p.blueHeading} />
-                        <Text style={s.editAreaPillText}>Icon</Text>
-                      </Pressable>
-                    ) : (
-                      <View style={s.rowTrailing}>
-                        {openCount > 0 ? (
-                          <Text style={s.count}>{openCount}</Text>
-                        ) : null}
-                        {areaProjects.length > 0 ? (
-                          <Pressable
-                            onPress={(e) => {
-                              e.stopPropagation();
-                              toggleArea(area.id);
-                            }}
-                            hitSlop={12}
-                            accessibilityLabel={
-                              collapsed ? `Expand ${area.name}` : `Collapse ${area.name}`
-                            }
-                            style={s.chevronBtn}
-                          >
-                            <Ionicons
-                              name={collapsed ? 'chevron-forward' : 'chevron-down'}
-                              size={16}
-                              color={p.inkTertiary}
-                            />
-                          </Pressable>
-                        ) : (
-                          <Ionicons
-                            name="chevron-forward"
-                            size={16}
-                            color={p.inkTertiary}
-                          />
-                        )}
-                      </View>
-                    )}
-                  </Pressable>
-
-                  {!collapsed &&
-                    areaProjects.map((pr) => {
-                      const prog = projectProgress(tasks, pr.id);
-                      return (
-                        <React.Fragment key={pr.id}>
-                          <View style={s.cardDividerProject} />
-                          <Pressable
-                            onPress={() =>
-                              router.push({
-                                pathname: '/project/[id]',
-                                params: { id: pr.id },
-                              })
-                            }
-                            style={({ pressed }) => [
-                              s.projectRow,
-                              pressed && { backgroundColor: p.blueSoft },
-                            ]}
-                          >
-                            <ProjectRing progress={prog.ratio} size={19} />
-                            <Text style={s.projectLabel} numberOfLines={1}>
-                              {pr.name}
-                            </Text>
-                            <View style={s.rowTrailing}>
-                              {prog.open > 0 ? (
-                                <Text style={s.count}>{prog.open}</Text>
-                              ) : null}
-                              <Ionicons
-                                name="chevron-forward"
-                                size={15}
-                                color={p.inkTertiary}
-                              />
-                            </View>
-                          </Pressable>
-                        </React.Fragment>
-                      );
-                    })}
-                </React.Fragment>
-              );
-            })}
-
-            {standaloneProjects.map((pr, idx) => {
-              const prog = projectProgress(tasks, pr.id);
-              const showDivider = areas.length > 0 || idx > 0;
-              return (
-                <React.Fragment key={pr.id}>
-                  {showDivider && <View style={s.cardDividerInset} />}
-                  <Pressable
-                    onPress={() =>
-                      router.push({ pathname: '/project/[id]', params: { id: pr.id } })
-                    }
-                    style={({ pressed }) => [
-                      s.listRow,
-                      pressed && { backgroundColor: p.blueSoft },
-                    ]}
-                  >
-                    <View style={s.ringBadgeSlot}>
-                      <ProjectRing progress={prog.ratio} size={22} />
-                    </View>
-                    <Text style={s.projectStandaloneLabel} numberOfLines={1}>
-                      {pr.name}
-                    </Text>
-                    <View style={s.rowTrailing}>
-                      {prog.open > 0 ? <Text style={s.count}>{prog.open}</Text> : null}
-                      <Ionicons
-                        name="chevron-forward"
-                        size={16}
-                        color={p.inkTertiary}
-                      />
-                    </View>
-                  </Pressable>
-                </React.Fragment>
-              );
-            })}
-          </View>
-        ) : (
-          <Pressable
-            onPress={showNewListMenu}
-            style={({ pressed }) => [s.emptyListsCard, pressed && { opacity: 0.7 }]}
-          >
-            <Ionicons name="add-circle-outline" size={20} color={p.inkTertiary} />
-            <Text style={s.emptyListsText}>Create your first Area or Project</Text>
-          </Pressable>
-        )}
+            </View>
+          );
+        })}
       </ScrollView>
+
+      <QuickFindModal
+        visible={searchOpen}
+        onClose={() => setSearchOpen(false)}
+      />
 
       <AreaEditorModal
         visible={areaModal.visible}
@@ -613,6 +465,400 @@ export default function HomeScreen() {
         }}
       />
     </Screen>
+  );
+}
+
+function HomeAreaRow({
+  area,
+  showTopDivider,
+  editing,
+  hasProjects,
+  collapsed,
+  onToggleCollapse,
+  onOpen,
+  onEdit,
+  styles: s,
+  palette: p,
+}: {
+  area: AreaItem;
+  showTopDivider: boolean;
+  editing: boolean;
+  hasProjects: boolean;
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  onOpen: () => void;
+  onEdit: () => void;
+  styles: ReturnType<typeof makeStyles>;
+  palette: Palette;
+}) {
+  const rowRef = useRef<React.ComponentRef<typeof View>>(null);
+  const shiftY = useDropHeadingRegistration(area.id, rowRef);
+
+  return (
+    <Animated.View
+      ref={rowRef}
+      collapsable={false}
+      style={{ transform: [{ translateY: shiftY }] }}
+    >
+      {showTopDivider && <View style={s.areaDivider} />}
+      <Pressable
+        onPress={editing ? onEdit : onOpen}
+        onLongPress={onEdit}
+        delayLongPress={350}
+        style={({ pressed }) => [
+          s.thingsRow,
+          pressed && { backgroundColor: p.blueSoft },
+        ]}
+      >
+        <View style={s.thingsIconSlot}>
+          <AreaIcon icon={area.icon} color={area.color} size={24} />
+        </View>
+        <Text style={s.areaLabel} numberOfLines={1}>
+          {area.name}
+        </Text>
+
+        {editing ? (
+          <Pressable onPress={onEdit} hitSlop={8} style={s.editAreaPill}>
+            <Ionicons name="color-palette-outline" size={14} color={p.blueHeading} />
+            <Text style={s.editAreaPillText}>Icon</Text>
+          </Pressable>
+        ) : hasProjects ? (
+          <Pressable
+            onPress={(e) => {
+              e.stopPropagation();
+              onToggleCollapse();
+            }}
+            hitSlop={12}
+            accessibilityLabel={
+              collapsed ? `Expand ${area.name}` : `Collapse ${area.name}`
+            }
+            style={s.chevronBtn}
+          >
+            <Ionicons
+              name={collapsed ? 'chevron-forward' : 'chevron-down'}
+              size={17}
+              color={p.inkTertiary}
+            />
+          </Pressable>
+        ) : null}
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+function HomeProjectRow({
+  id,
+  areaId,
+  name,
+  ratio,
+  styles: s,
+  pressedBg,
+}: {
+  id: string;
+  areaId?: string;
+  name: string;
+  ratio: number;
+  styles: ReturnType<typeof makeStyles>;
+  pressedBg: string;
+}) {
+  const rowRef = useRef<React.ComponentRef<typeof View>>(null);
+  const shiftY = useDropRowRegistration(`project:${id}`, rowRef, areaId);
+
+  return (
+    <Animated.View
+      ref={rowRef}
+      collapsable={false}
+      style={{ transform: [{ translateY: shiftY }] }}
+    >
+      <Pressable
+        onPress={() =>
+          router.push({ pathname: '/project/[id]', params: { id } })
+        }
+        style={({ pressed }) => [
+          s.thingsRow,
+          pressed && { backgroundColor: pressedBg },
+        ]}
+      >
+        <View style={s.thingsIconSlot}>
+          <ProjectRing progress={ratio} size={20} />
+        </View>
+        <Text style={s.projectLabel} numberOfLines={1}>
+          {name}
+        </Text>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+const SMART_ROW_HEIGHT = 50;
+
+function SmartListReorderCard({
+  items,
+  todayDayNum,
+  tomorrowDayNum,
+  onToggle,
+  onReorder,
+  onDragActiveChange,
+  palette: p,
+  styles: s,
+}: {
+  items: SmartListConfig[];
+  todayDayNum: number;
+  tomorrowDayNum: number;
+  onToggle: (id: SmartListId) => void;
+  onReorder: (fromIndex: number, toIndex: number) => void;
+  onDragActiveChange: (active: boolean) => void;
+  palette: Palette;
+  styles: ReturnType<typeof makeStyles>;
+}) {
+  const [draggingId, setDraggingId] = useState<SmartListId | null>(null);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+
+  const shiftMapRef = useRef<Map<SmartListId, Animated.Value>>(new Map());
+  const getShiftAnim = (id: SmartListId) => {
+    let val = shiftMapRef.current.get(id);
+    if (!val) {
+      val = new Animated.Value(0);
+      shiftMapRef.current.set(id, val);
+    }
+    return val;
+  };
+
+  const activeDragY = useRef(new Animated.Value(0)).current;
+  const activeDragScale = useRef(new Animated.Value(1)).current;
+  const fromIdxRef = useRef(-1);
+  const targetIdxRef = useRef(-1);
+
+  const resetAllShifts = (immediate: boolean) => {
+    for (const val of shiftMapRef.current.values()) {
+      val.stopAnimation();
+      if (immediate) {
+        val.setValue(0);
+      } else {
+        Animated.spring(val, {
+          toValue: 0,
+          damping: 24,
+          stiffness: 300,
+          useNativeDriver: true,
+        }).start();
+      }
+    }
+  };
+
+  const handleDragStart = (id: SmartListId, index: number) => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    fromIdxRef.current = index;
+    targetIdxRef.current = index;
+    activeDragY.stopAnimation();
+    activeDragY.setValue(0);
+    activeDragScale.stopAnimation();
+    activeDragScale.setValue(1);
+    setDraggingId(id);
+    onDragActiveChange(true);
+    Animated.spring(activeDragScale, {
+      toValue: 1.02,
+      damping: 20,
+      stiffness: 300,
+      useNativeDriver: true,
+    }).start();
+  };
+
+  const handleDragMove = (dy: number) => {
+    const list = itemsRef.current;
+    const fromIdx = fromIdxRef.current;
+    if (fromIdx < 0 || list.length <= 1) return;
+
+    const minDy = -fromIdx * SMART_ROW_HEIGHT;
+    const maxDy = (list.length - 1 - fromIdx) * SMART_ROW_HEIGHT;
+    const clampedDy = Math.max(minDy, Math.min(maxDy, dy));
+    activeDragY.setValue(clampedDy);
+
+    const nextTarget = Math.max(
+      0,
+      Math.min(list.length - 1, fromIdx + Math.round(clampedDy / SMART_ROW_HEIGHT))
+    );
+
+    if (nextTarget !== targetIdxRef.current) {
+      targetIdxRef.current = nextTarget;
+      void Haptics.selectionAsync();
+
+      for (let k = 0; k < list.length; k += 1) {
+        if (k === fromIdx) continue;
+        let shift = 0;
+        if (nextTarget < fromIdx && k >= nextTarget && k < fromIdx) {
+          shift = SMART_ROW_HEIGHT;
+        } else if (nextTarget > fromIdx && k > fromIdx && k <= nextTarget) {
+          shift = -SMART_ROW_HEIGHT;
+        }
+        Animated.spring(getShiftAnim(list[k].id), {
+          toValue: shift,
+          damping: 24,
+          stiffness: 320,
+          useNativeDriver: true,
+        }).start();
+      }
+    }
+  };
+
+  const handleDragEnd = (commit: boolean) => {
+    const fromIdx = fromIdxRef.current;
+    const toIdx = targetIdxRef.current;
+    fromIdxRef.current = -1;
+    targetIdxRef.current = -1;
+
+    activeDragY.stopAnimation();
+    activeDragScale.stopAnimation();
+    activeDragY.setValue(0);
+    activeDragScale.setValue(1);
+
+    const moved = commit && fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx;
+    resetAllShifts(moved);
+    setDraggingId(null);
+    onDragActiveChange(false);
+
+    if (moved) {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      onReorder(fromIdx, toIdx);
+    }
+  };
+
+  return (
+    <View style={s.groupedCard}>
+      {items.map((item, idx) => {
+        const isDragging = draggingId === item.id;
+        return (
+          <SmartListDraggableRow
+            key={item.id}
+            item={item}
+            index={idx}
+            isDragging={isDragging}
+            anyDragging={draggingId !== null}
+            shiftY={getShiftAnim(item.id)}
+            dragY={activeDragY}
+            dragScale={activeDragScale}
+            todayDayNum={todayDayNum}
+            tomorrowDayNum={tomorrowDayNum}
+            onToggle={() => onToggle(item.id)}
+            onDragStart={() => handleDragStart(item.id, idx)}
+            onDragMove={handleDragMove}
+            onDragEnd={handleDragEnd}
+            palette={p}
+            styles={s}
+          />
+        );
+      })}
+    </View>
+  );
+}
+
+function SmartListDraggableRow({
+  item,
+  index,
+  isDragging,
+  anyDragging,
+  shiftY,
+  dragY,
+  dragScale,
+  todayDayNum,
+  tomorrowDayNum,
+  onToggle,
+  onDragStart,
+  onDragMove,
+  onDragEnd,
+  palette: p,
+  styles: s,
+}: {
+  item: SmartListConfig;
+  index: number;
+  isDragging: boolean;
+  anyDragging: boolean;
+  shiftY: Animated.Value;
+  dragY: Animated.Value;
+  dragScale: Animated.Value;
+  todayDayNum: number;
+  tomorrowDayNum: number;
+  onToggle: () => void;
+  onDragStart: () => void;
+  onDragMove: (dy: number) => void;
+  onDragEnd: (commit: boolean) => void;
+  palette: Palette;
+  styles: ReturnType<typeof makeStyles>;
+}) {
+  const meta = SMART_LIST_META[item.id];
+  const handlersRef = useRef({ onDragStart, onDragMove, onDragEnd });
+  handlersRef.current = { onDragStart, onDragMove, onDragEnd };
+
+  const panResponder = React.useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: () => handlersRef.current.onDragStart(),
+        onPanResponderMove: (_evt, g) => handlersRef.current.onDragMove(g.dy),
+        onPanResponderRelease: () => handlersRef.current.onDragEnd(true),
+        onPanResponderTerminate: () => handlersRef.current.onDragEnd(false),
+      }),
+    []
+  );
+
+  return (
+    <Animated.View
+      style={[
+        s.editRow,
+        index > 0 && !isDragging && !anyDragging && s.editRowBorder,
+        isDragging && {
+          zIndex: 20,
+          backgroundColor: p.card,
+          borderRadius: 12,
+          boxShadow: depth(p).card,
+        },
+        {
+          transform: isDragging
+            ? [{ translateY: dragY }, { scale: dragScale }]
+            : [{ translateY: shiftY }],
+        },
+      ]}
+    >
+      <Pressable
+        onPress={onToggle}
+        hitSlop={8}
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: item.enabled }}
+        style={s.editToggle}
+      >
+        <Ionicons
+          name={item.enabled ? 'checkmark-circle' : 'ellipse-outline'}
+          size={24}
+          color={item.enabled ? p.blue : p.checkbox}
+        />
+      </Pressable>
+
+      <Pressable
+        onPress={onToggle}
+        style={[s.editLabelWrap, !item.enabled && s.editDisabled]}
+      >
+        {item.id === 'today' ? (
+          <TodayCalendarIcon size={20} color={meta.color(p)} day={todayDayNum} />
+        ) : item.id === 'tomorrow' ? (
+          <TodayCalendarIcon size={20} color={meta.color(p)} day={tomorrowDayNum} />
+        ) : item.id === 'upcoming' ? (
+          <UpcomingCalendarIcon size={20} color={meta.color(p)} />
+        ) : (
+          <Ionicons name={meta.icon} size={20} color={meta.color(p)} />
+        )}
+        <Text style={s.editRowLabel}>{meta.label}</Text>
+      </Pressable>
+
+      <View
+        {...panResponder.panHandlers}
+        accessibilityLabel={`Reorder ${meta.label}`}
+        style={s.dragHandle}
+      >
+        <Ionicons name="reorder-three" size={22} color={p.inkTertiary} />
+      </View>
+    </Animated.View>
   );
 }
 
@@ -653,60 +899,15 @@ function makeStyles(p: Palette) {
       color: '#FFFFFF',
     },
 
-    // Smart List 2-column pill grid
-    pillGrid: {
-      gap: 10,
-      marginHorizontal: 16,
-      marginTop: 18,
+    // Smart Lists (Things 3 vertical rows)
+    smartListGroup: {
+      marginTop: 14,
     },
-    pillRow: {
-      flexDirection: 'row',
-      gap: 10,
-    },
-    pillSpacer: {
+    smartRowLabel: {
       flex: 1,
-    },
-    pillCard: {
-      flex: 1,
-      backgroundColor: p.card,
-      borderRadius: 16,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-      ...(p.scheme === 'light'
-        ? { borderWidth: StyleSheet.hairlineWidth, borderColor: p.hairline }
-        : {}),
-    },
-    pillCardPressed: {
-      opacity: 0.78,
-      transform: [{ scale: 0.98 }],
-    },
-    pillTopRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: 10,
-    },
-    pillCountWrap: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-    },
-    pillCount: {
-      fontSize: 24,
-      fontWeight: '700',
+      fontSize: 17,
+      fontWeight: '600',
       color: p.ink,
-      fontVariant: ['tabular-nums'],
-    },
-    pillCountMuted: {
-      fontSize: 22,
-      fontWeight: '600',
-      color: p.inkTertiary,
-      fontVariant: ['tabular-nums'],
-    },
-    pillLabel: {
-      fontSize: 15,
-      fontWeight: '600',
-      color: p.inkSecondary,
     },
 
     // Edit mode for smart lists
@@ -722,9 +923,14 @@ function makeStyles(p: Palette) {
     editRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: 14,
-      height: 50,
+      paddingLeft: 14,
+      paddingRight: 4,
+      height: SMART_ROW_HEIGHT,
       gap: 10,
+    },
+    editRowBorder: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: p.hairline,
     },
     editToggle: {
       padding: 2,
@@ -743,122 +949,58 @@ function makeStyles(p: Palette) {
       fontWeight: '600',
       color: p.ink,
     },
-    reorderBtns: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-    },
-    reorderBtn: {
-      width: 30,
-      height: 30,
-      borderRadius: 8,
-      backgroundColor: p.sunken,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: p.sunkenEdge,
+    dragHandle: {
+      width: 44,
+      height: SMART_ROW_HEIGHT,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    reorderBtnDisabled: {
-      opacity: 0.28,
-    },
 
-    // My Lists section
-    listsHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      marginTop: 26,
-      marginBottom: 10,
+    // Areas & Projects section (Things 3 layout)
+    sectionDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: p.hairline,
       marginHorizontal: 20,
+      marginTop: 18,
+      marginBottom: 8,
     },
-    listsTitle: {
-      fontSize: 20,
-      fontWeight: '700',
-      color: p.ink,
-      letterSpacing: 0.1,
+    standaloneBlock: {
+      marginTop: 4,
     },
-    addListBtn: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 3,
-      paddingVertical: 4,
-      paddingHorizontal: 6,
+    areaBlock: {
+      marginTop: 4,
     },
-    addListText: {
-      fontSize: 15,
-      fontWeight: '600',
-      color: p.blueHeading,
-    },
-
-    // Grouped card (flat surface)
-    groupedCard: {
-      marginHorizontal: 16,
-      backgroundColor: p.card,
-      borderRadius: 16,
-      overflow: 'hidden',
-      ...(p.scheme === 'light'
-        ? { borderWidth: StyleSheet.hairlineWidth, borderColor: p.hairline }
-        : {}),
-    },
-    cardDivider: {
+    areaDivider: {
       height: StyleSheet.hairlineWidth,
       backgroundColor: p.hairline,
-      marginLeft: 14,
+      marginHorizontal: 20,
+      marginVertical: 10,
     },
-    cardDividerInset: {
-      height: StyleSheet.hairlineWidth,
-      backgroundColor: p.hairline,
-      marginLeft: 56,
-    },
-    cardDividerProject: {
-      height: StyleSheet.hairlineWidth,
-      backgroundColor: p.hairline,
-      marginLeft: 76,
-    },
-    listRow: {
+    thingsRow: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
-      paddingHorizontal: 14,
-      minHeight: 52,
-      paddingVertical: 10,
+      marginHorizontal: 8,
+      paddingHorizontal: 12,
+      height: 44,
+      borderRadius: 10,
     },
-    projectRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 12,
-      paddingLeft: 44,
-      paddingRight: 14,
-      minHeight: 44,
-      paddingVertical: 8,
-    },
-    ringBadgeSlot: {
-      width: 30,
+    thingsIconSlot: {
+      width: 26,
       alignItems: 'center',
       justifyContent: 'center',
     },
     areaLabel: {
       flex: 1,
-      fontSize: 16,
-      fontWeight: '600',
-      color: p.ink,
-    },
-    projectStandaloneLabel: {
-      flex: 1,
-      fontSize: 16,
-      fontWeight: '500',
+      fontSize: 17,
+      fontWeight: '700',
       color: p.ink,
     },
     projectLabel: {
       flex: 1,
-      fontSize: 15,
+      fontSize: 16,
       fontWeight: '400',
-      color: p.inkSecondary,
-    },
-    rowTrailing: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
+      color: p.ink,
     },
     chevronBtn: {
       padding: 2,
@@ -884,23 +1026,15 @@ function makeStyles(p: Palette) {
       color: p.inkTertiary,
       fontVariant: ['tabular-nums'],
     },
-    emptyListsCard: {
+
+    // Grouped card (used in Smart Lists edit mode)
+    groupedCard: {
       marginHorizontal: 16,
       backgroundColor: p.card,
       borderRadius: 16,
-      paddingVertical: 18,
-      paddingHorizontal: 16,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: p.hairline,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 8,
-    },
-    emptyListsText: {
-      fontSize: 15,
-      fontWeight: '500',
-      color: p.inkTertiary,
+      ...(p.scheme === 'light'
+        ? { borderWidth: StyleSheet.hairlineWidth, borderColor: p.hairline }
+        : {}),
     },
   });
 }

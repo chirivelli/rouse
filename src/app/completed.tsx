@@ -1,50 +1,55 @@
 import { router } from 'expo-router';
 import React, { useMemo } from 'react';
 import {
-  ActionSheetIOS,
   Alert,
-  Platform,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 
-import { Screen, ScreenHeader, TaskScrollView } from '../components/Chrome';
+import { type GlassMenuItem, Screen, ScreenHeader, TaskScrollView } from '../components/Chrome';
 import { EmptyState } from '../components/EmptyState';
 import { TaskRow } from '../components/TaskRow';
 import { useTasks } from '../store/taskStore';
 import { type Palette, usePalette } from '../theme/theme';
 import { selectCompletedByDay } from '../utils/groups';
+import { useSessionCompleted } from '../utils/useSessionCompleted';
 
 export default function CompletedScreen() {
   const p = usePalette();
   const s = useMemo(() => makeStyles(p), [p]);
   const { tasks, toggleComplete, clearCompleted } = useTasks();
-  const groups = useMemo(() => selectCompletedByDay(tasks, Date.now()), [tasks]);
+  const { retainedIds, handleToggle } = useSessionCompleted();
+  const groups = useMemo(
+    () => selectCompletedByDay(tasks, Date.now(), retainedIds),
+    [tasks, retainedIds]
+  );
 
-  const showMore = () => {
-    if (groups.length === 0) return;
-    if (Platform.OS === 'ios') {
-      ActionSheetIOS.showActionSheetWithOptions(
-        { options: ['Cancel', 'Clear Completed'], cancelButtonIndex: 0, destructiveButtonIndex: 1 },
-        (i) => i === 1 && void clearCompleted()
-      );
-    } else {
-      Alert.alert('Clear Completed?', undefined, [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Clear', style: 'destructive', onPress: () => void clearCompleted() },
-      ]);
-    }
-  };
+  const completedMenu: GlassMenuItem[] | undefined =
+    groups.length > 0
+      ? [
+          {
+            label: 'Clear Completed',
+            icon: 'trash-outline',
+            destructive: true,
+            onPress: () => {
+              Alert.alert('Clear Completed?', undefined, [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Clear', style: 'destructive', onPress: () => void clearCompleted() },
+              ]);
+            },
+          },
+        ]
+      : undefined;
 
   return (
     <Screen fab={false}>
       <TaskScrollView contentContainerStyle={s.scroll}>
         <ScreenHeader
           icon="checkmark-circle"
-          iconColor={p.logbook}
+          iconColor={p.completed}
           title="Completed"
-          onMore={groups.length > 0 ? showMore : undefined}
+          moreMenu={completedMenu}
         />
 
         {groups.length === 0 ? (
@@ -62,7 +67,12 @@ export default function CompletedScreen() {
                 <TaskRow
                   key={t.id}
                   task={t}
-                  onToggle={() => void toggleComplete(t.id)}
+                  showDate
+                  onToggle={() =>
+                    handleToggle(t.id, t.completed, toggleComplete, {
+                      retainWhen: 'uncomplete',
+                    })
+                  }
                   onPress={() => router.push({ pathname: '/task/[id]', params: { id: t.id } })}
                 />
               ))}

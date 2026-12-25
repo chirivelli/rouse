@@ -26,9 +26,8 @@ export default function RootLayout() {
           <Stack.Screen name="tomorrow" />
           <Stack.Screen name="all" />
           <Stack.Screen name="alarms" />
-          <Stack.Screen name="anytime" />
           <Stack.Screen name="deleted" />
-          <Stack.Screen name="logbook" />
+          <Stack.Screen name="completed" />
           <Stack.Screen name="settings" />
           <Stack.Screen name="area/[id]" />
           <Stack.Screen name="project/[id]" />
