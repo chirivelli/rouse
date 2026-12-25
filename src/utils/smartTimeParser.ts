@@ -369,7 +369,7 @@ function parseDateExpression(input: string, now: Date): ParsedDate | null {
     const first = parseInt(mNum[1], 10);
     const second = parseInt(mNum[3], 10);
     const rawYear = mNum[4];
-    const year = rawYear
+    let year = rawYear
       ? rawYear.length === 2
         ? 2000 + parseInt(rawYear, 10)
         : parseInt(rawYear, 10)
@@ -389,6 +389,17 @@ function parseDateExpression(input: string, now: Date): ParsedDate | null {
     } else {
       month = first - 1;
       day = second;
+    }
+
+    if (!rawYear) {
+      const startOfToday = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate()
+      ).getTime();
+      if (new Date(year, month, day).getTime() < startOfToday) {
+        year += 1;
+      }
     }
 
     if (isValidCalendarDate(year, month, day)) {
@@ -411,7 +422,17 @@ function parseDateExpression(input: string, now: Date): ParsedDate | null {
   if (mMD) {
     const month = MONTHS[mMD[1].toLowerCase()];
     const day = parseInt(mMD[2], 10);
-    const year = mMD[3] ? parseInt(mMD[3], 10) : now.getFullYear();
+    let year = mMD[3] ? parseInt(mMD[3], 10) : now.getFullYear();
+    if (!mMD[3]) {
+      const startOfToday = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate()
+      ).getTime();
+      if (new Date(year, month, day).getTime() < startOfToday) {
+        year += 1;
+      }
+    }
     if (isValidCalendarDate(year, month, day)) {
       return {
         year,
@@ -431,7 +452,17 @@ function parseDateExpression(input: string, now: Date): ParsedDate | null {
   if (mDM) {
     const day = parseInt(mDM[1], 10);
     const month = MONTHS[mDM[2].toLowerCase()];
-    const year = mDM[3] ? parseInt(mDM[3], 10) : now.getFullYear();
+    let year = mDM[3] ? parseInt(mDM[3], 10) : now.getFullYear();
+    if (!mDM[3]) {
+      const startOfToday = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate()
+      ).getTime();
+      if (new Date(year, month, day).getTime() < startOfToday) {
+        year += 1;
+      }
+    }
     if (isValidCalendarDate(year, month, day)) {
       return {
         year,
@@ -615,7 +646,8 @@ export function formatTimeShort(timestampMs: number): string {
 
 export function formatDueLabel(
   timestampMs: number,
-  now: Date = new Date()
+  now: Date = new Date(),
+  hasTime: boolean = true
 ): string {
   const target = new Date(timestampMs);
   const startOfToday = new Date(
@@ -631,6 +663,22 @@ export function formatDueLabel(
   const dayDiff = Math.round(
     (startOfTarget - startOfToday) / (24 * 60 * 60 * 1000)
   );
+
+  if (!hasTime) {
+    if (dayDiff === 0) return 'Today';
+    if (dayDiff === 1) return 'Tomorrow';
+    if (dayDiff === -1) return 'Yesterday';
+    if (dayDiff > 1 && dayDiff < 7) {
+      return target.toLocaleDateString([], { weekday: 'short' });
+    }
+    const sameYear = target.getFullYear() === now.getFullYear();
+    return target.toLocaleDateString([], {
+      month: 'short',
+      day: 'numeric',
+      ...(sameYear ? {} : { year: 'numeric' }),
+    });
+  }
+
   const timeStr = formatTimeShort(timestampMs);
 
   if (dayDiff === 0) return `Today, ${timeStr}`;

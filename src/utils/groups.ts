@@ -1,4 +1,4 @@
-import type { TaskItem } from '../types/task';
+import { DEFAULT_ALL_DAY_MINUTES, type TaskItem } from '../types/task';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EVENING_HOUR = 18;
@@ -7,15 +7,44 @@ export function effectiveTime(task: TaskItem): number | undefined {
   return task.snoozedUntil ?? task.dueAt;
 }
 
+export function effectiveAlertTime(
+  task: TaskItem,
+  defaultAllDayMinutes: number = DEFAULT_ALL_DAY_MINUTES
+): number | undefined {
+  if (task.snoozedUntil) return task.snoozedUntil;
+  if (!task.dueAt) return undefined;
+  if (task.hasTime === false) {
+    const d = new Date(task.dueAt);
+    d.setHours(Math.floor(defaultAllDayMinutes / 60), defaultAllDayMinutes % 60, 0, 0);
+    return d.getTime();
+  }
+  return task.dueAt;
+}
+
 export function startOfDay(ms: number): number {
   const d = new Date(ms);
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 }
 
-const byTime = (a: TaskItem, b: TaskItem) =>
-  (effectiveTime(a) ?? 0) - (effectiveTime(b) ?? 0);
+const byTime = (a: TaskItem, b: TaskItem) => {
+  const aDateOnly = a.hasTime === false;
+  const bDateOnly = b.hasTime === false;
+  if (aDateOnly && !bDateOnly) return -1;
+  if (!aDateOnly && bDateOnly) return 1;
+  return (effectiveTime(a) ?? 0) - (effectiveTime(b) ?? 0);
+};
 
-export function selectToday(tasks: TaskItem[], nowMs: number) {
+function isOpenOrRetained(t: TaskItem, retainIds?: ReadonlySet<string>): boolean {
+  if (t.deletedAt) return false;
+  return !t.completed || Boolean(retainIds?.has(t.id));
+}
+
+export function selectToday(
+  tasks: TaskItem[],
+  nowMs: number,
+  retainIds?: ReadonlySet<string>,
+  defaultAllDayMinutes: number = DEFAULT_ALL_DAY_MINUTES
+) {
   const dayStart = startOfDay(nowMs);
   const dayEnd = dayStart + DAY_MS;
 
@@ -26,14 +55,14 @@ export function selectToday(tasks: TaskItem[], nowMs: number) {
   const night: TaskItem[] = [];
 
   for (const t of tasks) {
-    if (t.completed || t.deletedAt) continue;
-    const time = effectiveTime(t);
-    if (!time || time >= dayEnd) continue;
-    if (time < nowMs) {
+    if (!isOpenOrRetained(t, retainIds)) continue;
+    const alertTime = effectiveAlertTime(t, defaultAllDayMinutes);
+    if (!alertTime || alertTime >= dayEnd) continue;
+    if (alertTime < nowMs) {
       overdue.push(t);
       continue;
     }
-    const hour = new Date(time).getHours();
+    const hour = new Date(alertTime).getHours();
     if (hour >= 5 && hour < 12) morning.push(t);
     else if (hour >= 12 && hour < 17) afternoon.push(t);
     else if (hour >= 17 && hour < 21) evening.push(t);
@@ -55,12 +84,16 @@ export interface DayGroup {
   items: TaskItem[];
 }
 
-export function selectUpcoming(tasks: TaskItem[], nowMs: number): DayGroup[] {
+export function selectUpcoming(
+  tasks: TaskItem[],
+  nowMs: number,
+  retainIds?: ReadonlySet<string>
+): DayGroup[] {
   const tomorrowStart = startOfDay(nowMs) + DAY_MS;
   const map = new Map<number, TaskItem[]>();
 
   for (const t of tasks) {
-    if (t.completed || t.deletedAt) continue;
+    if (!isOpenOrRetained(t, retainIds)) continue;
     const time = effectiveTime(t);
     if (!time || time < tomorrowStart) continue;
     const key = startOfDay(time);
@@ -84,47 +117,47 @@ export function selectUpcoming(tasks: TaskItem[], nowMs: number): DayGroup[] {
     });
 }
 
-export function selectInbox(tasks: TaskItem[]): TaskItem[] {
-  return tasks
-    .filter(
-      (t) =>
-        !t.completed &&
-        !t.deletedAt &&
-        !t.projectId &&
-        !t.areaId &&
-        !effectiveTime(t)
-    )
-    .sort((a, b) => b.createdAt - a.createdAt);
+export function selectInbox(
+  tasks: TaskItem[],
+  retainIds?: ReadonlySet<string>
+): TaskItem[] {
+  return tasks.filter(
+    (t) =>
+      isOpenOrRetained(t, retainIds) &&
+      !t.projectId &&
+      !t.areaId
+  );
 }
 
-export function selectAnytime(tasks: TaskItem[]): TaskItem[] {
-  return tasks
-    .filter((t) => !t.completed && !t.deletedAt && !effectiveTime(t))
-    .sort((a, b) => b.createdAt - a.createdAt);
-}
-
-export function selectTomorrow(tasks: TaskItem[], nowMs: number): TaskItem[] {
+export function selectTomorrow(
+  tasks: TaskItem[],
+  nowMs: number,
+  retainIds?: ReadonlySet<string>
+): TaskItem[] {
   const tomorrowStart = startOfDay(nowMs) + DAY_MS;
   const tomorrowEnd = tomorrowStart + DAY_MS;
   return tasks
     .filter((t) => {
-      if (t.completed || t.deletedAt) return false;
+      if (!isOpenOrRetained(t, retainIds)) return false;
       const time = effectiveTime(t);
       return Boolean(time && time >= tomorrowStart && time < tomorrowEnd);
     })
     .sort(byTime);
 }
 
-export function selectAllOpen(tasks: TaskItem[]): TaskItem[] {
+export function selectAllOpen(
+  tasks: TaskItem[],
+  retainIds?: ReadonlySet<string>
+): TaskItem[] {
   return tasks
-    .filter((t) => !t.completed && !t.deletedAt)
+    .filter((t) => isOpenOrRetained(t, retainIds))
     .sort((a, b) => {
       const ta = effectiveTime(a);
       const tb = effectiveTime(b);
       if (ta && tb) return ta - tb;
       if (ta) return -1;
       if (tb) return 1;
-      return b.createdAt - a.createdAt;
+      return a.createdAt - b.createdAt;
     });
 }
 
@@ -157,18 +190,23 @@ export function projectProgress(
   };
 }
 
-export function selectLogbook(tasks: TaskItem[]): TaskItem[] {
+export function selectCompleted(tasks: TaskItem[]): TaskItem[] {
   return tasks
     .filter((t) => t.completed && !t.deletedAt)
     .sort((a, b) => (b.completedAt ?? b.createdAt) - (a.completedAt ?? a.createdAt));
 }
 
-export function selectCompletedByDay(tasks: TaskItem[], nowMs: number): DayGroup[] {
+export function selectCompletedByDay(
+  tasks: TaskItem[],
+  nowMs: number,
+  retainIds?: ReadonlySet<string>
+): DayGroup[] {
   const todayStart = startOfDay(nowMs);
   const map = new Map<number, TaskItem[]>();
 
   for (const t of tasks) {
-    if (!t.completed || t.deletedAt) continue;
+    if (t.deletedAt) continue;
+    if (!t.completed && !retainIds?.has(t.id)) continue;
     const when = t.completedAt ?? t.createdAt;
     const key = startOfDay(when);
     const list = map.get(key) ?? [];
@@ -194,9 +232,17 @@ export function selectCompletedByDay(tasks: TaskItem[], nowMs: number): DayGroup
     });
 }
 
-export function selectArmed(tasks: TaskItem[]): TaskItem[] {
+export function selectArmed(
+  tasks: TaskItem[],
+  retainIds?: ReadonlySet<string>
+): TaskItem[] {
   return tasks
-    .filter((t) => !t.completed && !t.deletedAt && t.alertMode !== 'none' && effectiveTime(t))
+    .filter(
+      (t) =>
+        isOpenOrRetained(t, retainIds) &&
+        t.alertMode !== 'none' &&
+        effectiveTime(t)
+    )
     .sort(byTime);
 }
 

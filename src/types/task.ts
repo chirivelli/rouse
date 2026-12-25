@@ -10,7 +10,6 @@ export type SmartListId =
   | 'tomorrow'
   | 'all'
   | 'alarms'
-  | 'anytime'
   | 'deleted';
 
 export interface SmartListConfig {
@@ -26,7 +25,6 @@ export const DEFAULT_SMART_LISTS: SmartListConfig[] = [
   { id: 'tomorrow', enabled: false },
   { id: 'all', enabled: false },
   { id: 'alarms', enabled: false },
-  { id: 'anytime', enabled: false },
   { id: 'deleted', enabled: false },
 ];
 
@@ -79,6 +77,8 @@ export interface TaskItem {
   areaId?: string;
   /** Unix timestamp in ms when the task is due / alert should fire */
   dueAt?: number;
+  /** False for date-only (all-day) tasks with no specific clock time. Defaults to true when dueAt is set. */
+  hasTime?: boolean;
   /** Whether the user wants a full AlarmKit alarm, a gentle notification, or no alert */
   alertMode: AlertMode;
   /** Per-task snooze duration in minutes (e.g. 9, 10, 5, 15, etc.) */
@@ -97,6 +97,8 @@ export interface TaskItem {
 
 export interface AppSettings {
   defaultAlertMode: AlertMode;
+  /** Minutes since midnight when date-only (all-day) notifications fire (default 540 = 9:00 AM) */
+  defaultAllDayMinutes: number;
   smartTimeDetectionEnabled: boolean;
   hapticsEnabled: boolean;
   smartLists: SmartListConfig[];
@@ -106,8 +108,11 @@ export const SNOOZE_PRESETS = [5, 9, 10, 15, 20] as const;
 
 export const INITIAL_TASK_SNOOZE_MINUTES = 9;
 
+export const DEFAULT_ALL_DAY_MINUTES = 9 * 60;
+
 export const DEFAULT_SETTINGS: AppSettings = {
   defaultAlertMode: 'alarm',
+  defaultAllDayMinutes: DEFAULT_ALL_DAY_MINUTES,
   smartTimeDetectionEnabled: true,
   hapticsEnabled: true,
   smartLists: DEFAULT_SMART_LISTS,

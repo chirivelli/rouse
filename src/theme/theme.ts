@@ -18,8 +18,7 @@ export interface Palette {
   blueSoft: string;
   star: string;
   upcoming: string;
-  anytime: string;
-  logbook: string;
+  completed: string;
   amber: string;
   amberInk: string;
   amberSoft: string;
@@ -49,8 +48,7 @@ const light: Palette = {
   blueSoft: '#E6EFFE',
   star: '#F6BE1A',
   upcoming: '#EA4A6C',
-  anytime: '#33A398',
-  logbook: '#4BAE5B',
+  completed: '#4BAE5B',
   amber: '#EF920B',
   amberInk: '#B36600',
   amberSoft: '#FFF2DA',
@@ -80,8 +78,7 @@ const dark: Palette = {
   blueSoft: '#243650',
   star: '#F6C43A',
   upcoming: '#F0607E',
-  anytime: '#4DB8AD',
-  logbook: '#5EC06C',
+  completed: '#5EC06C',
   amber: '#F4A23A',
   amberInk: '#F6B456',
   amberSoft: '#3A2F1E',

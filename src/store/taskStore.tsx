@@ -52,6 +52,7 @@ interface AddTaskInput {
   headingId?: string;
   areaId?: string;
   dueAt?: number;
+  hasTime?: boolean;
   alertMode?: AlertMode;
   snoozeMinutes?: number;
   detectedPhrase?: string;
@@ -65,6 +66,7 @@ interface UpdateTaskPatch {
   headingId?: string | undefined;
   areaId?: string | undefined;
   dueAt?: number | undefined;
+  hasTime?: boolean | undefined;
   alertMode?: AlertMode;
   snoozeMinutes?: number;
   snoozedUntil?: number | undefined;
@@ -86,12 +88,22 @@ interface TaskContextValue {
     headingId?: string;
     areaId?: string;
     dueAt?: number;
+    hasTime?: boolean;
     insertBeforeTaskId?: string;
     insertAfterTaskId?: string;
   }) => Promise<string>;
   clearDraftId: (id: string) => void;
   addTask: (input: AddTaskInput) => Promise<TaskItem>;
   updateTask: (id: string, patch: UpdateTaskPatch) => Promise<void>;
+  moveTask: (
+    id: string,
+    options: {
+      headingId?: string | undefined;
+      hasHeadingChange?: boolean;
+      insertBeforeTaskId?: string;
+      insertAfterTaskId?: string;
+    }
+  ) => Promise<void>;
   toggleComplete: (id: string) => Promise<void>;
   toggleAlertMode: (id: string) => Promise<void>;
   snoozeTask: (id: string, minutes?: number) => Promise<void>;
@@ -116,6 +128,7 @@ interface TaskContextValue {
   addProjectHeading: (projectId: string, title: string) => Promise<ProjectHeading | undefined>;
   renameProjectHeading: (projectId: string, headingId: string, title: string) => Promise<void>;
   moveProjectHeading: (projectId: string, headingId: string, direction: -1 | 1) => Promise<void>;
+  reorderProjectHeading: (projectId: string, fromIndex: number, toIndex: number) => Promise<void>;
   deleteProjectHeading: (projectId: string, headingId: string) => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   refreshPermissions: () => Promise<void>;
@@ -407,6 +420,21 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     return 'Inbox';
   }, []);
 
+  const resolveFireAt = useCallback(
+    (task: Pick<TaskItem, 'dueAt' | 'hasTime'>, overrideFireAt?: number): number | undefined => {
+      if (overrideFireAt !== undefined) return overrideFireAt;
+      if (!task.dueAt) return undefined;
+      if (task.hasTime === false) {
+        const d = new Date(task.dueAt);
+        const mins = settingsRef.current.defaultAllDayMinutes ?? 9 * 60;
+        d.setHours(Math.floor(mins / 60), mins % 60, 0, 0);
+        return d.getTime();
+      }
+      return task.dueAt;
+    },
+    []
+  );
+
   const triggerHaptic = useCallback((style: 'light' | 'medium' | 'success') => {
     if (!settingsRef.current.hapticsEnabled) return;
     if (style === 'success') {
@@ -425,6 +453,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       headingId?: string;
       areaId?: string;
       dueAt?: number;
+      hasTime?: boolean;
       insertBeforeTaskId?: string;
       insertAfterTaskId?: string;
     }): Promise<string> => {
@@ -435,7 +464,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
 
       const current = tasksRef.current;
       let createdAt = Date.now();
-      let insertIndex = 0;
+      let insertIndex = current.length;
 
       if (defaults?.insertBeforeTaskId) {
         const idx = current.findIndex((t) => t.id === defaults.insertBeforeTaskId);
@@ -445,7 +474,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
           const prev = idx > 0 ? current[idx - 1] : undefined;
           createdAt = prev
             ? Math.round((prev.createdAt + target.createdAt) / 2)
-            : target.createdAt + 1;
+            : target.createdAt - 1;
         }
       } else if (defaults?.insertAfterTaskId) {
         const idx = current.findIndex((t) => t.id === defaults.insertAfterTaskId);
@@ -455,10 +484,11 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
           const nextItem = idx + 1 < current.length ? current[idx + 1] : undefined;
           createdAt = nextItem
             ? Math.round((target.createdAt + nextItem.createdAt) / 2)
-            : target.createdAt - 1;
+            : target.createdAt + 1;
         }
       }
 
+      const isDateOnly = defaults?.hasTime === false;
       const draft: TaskItem = {
         id: generateUuid(),
         title: defaults?.title ?? '',
@@ -468,8 +498,11 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         headingId: defaults?.projectId ? defaults?.headingId : undefined,
         areaId: resolvedAreaId,
         dueAt: defaults?.dueAt,
+        hasTime: defaults?.dueAt ? (isDateOnly ? false : true) : undefined,
         alertMode: defaults?.dueAt
-          ? settingsRef.current.defaultAlertMode
+          ? isDateOnly
+            ? 'notification'
+            : settingsRef.current.defaultAlertMode
           : 'none',
         snoozeMinutes: INITIAL_TASK_SNOOZE_MINUTES,
         scheduledBackend: 'none',
@@ -493,9 +526,14 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   const addTask = useCallback(
     async (input: AddTaskInput): Promise<TaskItem> => {
       const currentSettings = settingsRef.current;
+      const isDateOnly = input.hasTime === false;
       const alertMode: AlertMode =
         input.alertMode ??
-        (input.dueAt ? currentSettings.defaultAlertMode : 'none');
+        (input.dueAt
+          ? isDateOnly
+            ? 'notification'
+            : currentSettings.defaultAlertMode
+          : 'none');
       const snoozeMinutes = input.snoozeMinutes ?? INITIAL_TASK_SNOOZE_MINUTES;
 
       // Inherit areaId from parent project if projectId is set
@@ -515,12 +553,17 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         headingId: input.projectId ? input.headingId : undefined,
         areaId: resolvedAreaId,
         dueAt: input.dueAt,
+        hasTime: input.dueAt ? (isDateOnly ? false : true) : undefined,
         alertMode,
         snoozeMinutes,
         detectedPhrase: input.detectedPhrase,
       };
 
-      const schedule = await scheduleTaskAlert(draft, undefined, resolveListName(draft));
+      const schedule = await scheduleTaskAlert(
+        draft,
+        resolveFireAt(draft),
+        resolveListName(draft)
+      );
       const finalTask: TaskItem = {
         ...draft,
         nativeAlarmId: schedule.nativeAlarmId,
@@ -577,7 +620,17 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         void RouseAlarmKit.endSnoozeLiveActivity(existing.id);
       }
 
-      const schedule = await scheduleTaskAlert(updatedDraft, undefined, resolveListName(updatedDraft));
+      // Optimistically reflect the update immediately so UI transitions (like drag-and-drop) are instant
+      const optimisticNext = tasksRef.current.map((t) =>
+        t.id === id ? updatedDraft : t
+      );
+      setTasks(optimisticNext);
+
+      const schedule = await scheduleTaskAlert(
+        updatedDraft,
+        resolveFireAt(updatedDraft),
+        resolveListName(updatedDraft)
+      );
       const finalTask: TaskItem = {
         ...updatedDraft,
         nativeAlarmId: schedule.nativeAlarmId,
@@ -592,6 +645,45 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     [persistTasks, refreshPermissions, resolveListName]
   );
 
+  const moveTask = useCallback(
+    async (
+      id: string,
+      options: {
+        headingId?: string | undefined;
+        hasHeadingChange?: boolean;
+        insertBeforeTaskId?: string;
+        insertAfterTaskId?: string;
+      }
+    ) => {
+      const current = tasksRef.current;
+      const existing = current.find((t) => t.id === id);
+      if (!existing) return;
+
+      const updated: TaskItem = options.hasHeadingChange
+        ? {
+            ...existing,
+            headingId: existing.projectId ? options.headingId : undefined,
+          }
+        : existing;
+
+      const rest = current.filter((t) => t.id !== id);
+      let insertIndex = rest.length;
+
+      if (options.insertBeforeTaskId) {
+        const idx = rest.findIndex((t) => t.id === options.insertBeforeTaskId);
+        if (idx !== -1) insertIndex = idx;
+      } else if (options.insertAfterTaskId) {
+        const idx = rest.findIndex((t) => t.id === options.insertAfterTaskId);
+        if (idx !== -1) insertIndex = idx + 1;
+      }
+
+      const nextList = [...rest];
+      nextList.splice(insertIndex, 0, updated);
+      await persistTasks(nextList);
+    },
+    [persistTasks]
+  );
+
   const toggleComplete = useCallback(
     async (id: string) => {
       const existing = tasksRef.current.find((t) => t.id === id);
@@ -601,7 +693,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       const updatedDraft: TaskItem = {
         ...existing,
         completed: nextCompleted,
-        completedAt: nextCompleted ? Date.now() : undefined,
+        completedAt: nextCompleted ? Date.now() : existing.completedAt,
         snoozedUntil: undefined,
       };
 
@@ -612,7 +704,11 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         updatedDraft.notificationId = undefined;
         updatedDraft.scheduledBackend = 'none';
       } else {
-        const schedule = await scheduleTaskAlert(updatedDraft, undefined, resolveListName(updatedDraft));
+        const schedule = await scheduleTaskAlert(
+        updatedDraft,
+        resolveFireAt(updatedDraft),
+        resolveListName(updatedDraft)
+      );
         updatedDraft.nativeAlarmId = schedule.nativeAlarmId;
         updatedDraft.notificationId = schedule.notificationId;
         updatedDraft.scheduledBackend = schedule.backend;
@@ -728,7 +824,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       if (!restoredDraft.completed && restoredDraft.dueAt && restoredDraft.alertMode !== 'none') {
         const schedule = await scheduleTaskAlert(
           restoredDraft,
-          undefined,
+          resolveFireAt(restoredDraft),
           resolveListName(restoredDraft)
         );
         restoredDraft.nativeAlarmId = schedule.nativeAlarmId;
@@ -938,6 +1034,31 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     [persistProjects, triggerHaptic]
   );
 
+  const reorderProjectHeading = useCallback(
+    async (projectId: string, fromIndex: number, toIndex: number) => {
+      const project = projectsRef.current.find((pr) => pr.id === projectId);
+      if (!project?.headings) return;
+      if (
+        fromIndex === toIndex ||
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= project.headings.length ||
+        toIndex >= project.headings.length
+      ) {
+        return;
+      }
+      const reordered = [...project.headings];
+      const [moved] = reordered.splice(fromIndex, 1);
+      reordered.splice(toIndex, 0, moved);
+      const nextProjects = projectsRef.current.map((pr) =>
+        pr.id === projectId ? { ...pr, headings: reordered } : pr
+      );
+      await persistProjects(nextProjects);
+      triggerHaptic('light');
+    },
+    [persistProjects, triggerHaptic]
+  );
+
   const deleteProjectHeading = useCallback(
     async (projectId: string, headingId: string) => {
       const nextProjects = projectsRef.current.map((pr) =>
@@ -959,15 +1080,46 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     [persistProjects, persistTasks, triggerHaptic]
   );
 
-  const updateSettings = useCallback(async (patch: Partial<AppSettings>) => {
-    const next = { ...settingsRef.current, ...patch };
-    setSettings(next);
-    try {
-      await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage error
-    }
-  }, []);
+  const updateSettings = useCallback(
+    async (patch: Partial<AppSettings>) => {
+      const prevAllDay = settingsRef.current.defaultAllDayMinutes;
+      const next = { ...settingsRef.current, ...patch };
+      settingsRef.current = next;
+      setSettings(next);
+      try {
+        await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage error
+      }
+
+      // Reschedule open date-only tasks when default all-day notification time changes
+      if (
+        patch.defaultAllDayMinutes !== undefined &&
+        patch.defaultAllDayMinutes !== prevAllDay
+      ) {
+        const updatedTasks = await Promise.all(
+          tasksRef.current.map(async (t) => {
+            if (t.completed || t.deletedAt || t.hasTime !== false || !t.dueAt || t.alertMode === 'none') {
+              return t;
+            }
+            const schedule = await scheduleTaskAlert(
+              t,
+              resolveFireAt(t),
+              resolveListName(t)
+            );
+            return {
+              ...t,
+              nativeAlarmId: schedule.nativeAlarmId,
+              notificationId: schedule.notificationId,
+              scheduledBackend: schedule.backend,
+            };
+          })
+        );
+        await persistTasks(updatedTasks);
+      }
+    },
+    [persistTasks, resolveFireAt, resolveListName]
+  );
 
   const enableAlarmKit = useCallback(async () => {
     await requestAlarmKitPermission();
@@ -1124,6 +1276,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       clearDraftId,
       addTask,
       updateTask,
+      moveTask,
       toggleComplete,
       toggleAlertMode,
       snoozeTask,
@@ -1140,6 +1293,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       addProjectHeading,
       renameProjectHeading,
       moveProjectHeading,
+      reorderProjectHeading,
       deleteProjectHeading,
       updateSettings,
       refreshPermissions,
@@ -1159,6 +1313,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       clearDraftId,
       addTask,
       updateTask,
+      moveTask,
       toggleComplete,
       toggleAlertMode,
       snoozeTask,
@@ -1175,6 +1330,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       addProjectHeading,
       renameProjectHeading,
       moveProjectHeading,
+      reorderProjectHeading,
       deleteProjectHeading,
       updateSettings,
       refreshPermissions,

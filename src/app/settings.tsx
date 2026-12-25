@@ -1,7 +1,17 @@
 import { Ionicons } from '@expo/vector-icons';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Linking from 'expo-linking';
-import React, { useMemo } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import {
+  Alert,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+} from 'react-native';
 
 import { Screen, ScreenHeader, SectionHeading } from '../components/Chrome';
 import { scheduleTestAlarm } from '../services/alertService';
@@ -23,6 +33,14 @@ export default function SettingsScreen() {
   const p = usePalette();
   const s = useMemo(() => makeStyles(p), [p]);
   const { settings, permissions, updateSettings, enableAlarmKit, enableNotifications } = useTasks();
+  const [showAllDayPicker, setShowAllDayPicker] = useState(false);
+
+  const allDayDate = useMemo(() => {
+    const mins = settings.defaultAllDayMinutes ?? 9 * 60;
+    const d = new Date();
+    d.setHours(Math.floor(mins / 60), mins % 60, 0, 0);
+    return d;
+  }, [settings.defaultAllDayMinutes]);
 
   const alertOptions: { value: AlertMode; label: string; copy: string }[] = [
     { value: 'alarm', label: 'Alarm', copy: 'Rings through Silent mode, with snooze' },
@@ -65,6 +83,33 @@ export default function SettingsScreen() {
             </Pressable>
           );
         })}
+
+        <Pressable
+          onPress={() => setShowAllDayPicker((v) => !v)}
+          style={({ pressed }) => [s.row, pressed && { backgroundColor: p.blueSoft }]}
+        >
+          <View style={s.rowText}>
+            <Text style={s.rowTitle}>Date-only notification time</Text>
+            <Text style={s.rowCopy}>When tasks with a date and no time notify you</Text>
+          </View>
+          <Text style={s.timeValue}>{formatTimeShort(allDayDate.getTime())}</Text>
+        </Pressable>
+        {showAllDayPicker && (
+          <View style={s.pickerWrap}>
+            <DateTimePicker
+              value={allDayDate}
+              mode="time"
+              display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+              onChange={(_event, selectedDate) => {
+                if (Platform.OS !== 'ios') setShowAllDayPicker(false);
+                if (!selectedDate) return;
+                const mins =
+                  selectedDate.getHours() * 60 + selectedDate.getMinutes();
+                void updateSettings({ defaultAllDayMinutes: mins });
+              }}
+            />
+          </View>
+        )}
 
         <SectionHeading title="Typing" color={p.blueHeading} />
         <View style={s.row}>
@@ -146,5 +191,18 @@ function makeStyles(p: Palette) {
     rowTitle: { fontSize: 17, color: p.ink },
     rowCopy: { fontSize: 13, color: p.inkTertiary },
     link: { fontSize: 16, fontWeight: '600', color: p.blue },
+    timeValue: {
+      fontSize: 16,
+      fontWeight: '600',
+      color: p.blue,
+      fontVariant: ['tabular-nums'],
+    },
+    pickerWrap: {
+      marginHorizontal: 16,
+      marginTop: 4,
+      borderRadius: 14,
+      backgroundColor: p.card,
+      overflow: 'hidden',
+    },
   });
 }
