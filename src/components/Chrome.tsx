@@ -1,6 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
 import {
-  GlassContainer,
   GlassView,
   isGlassEffectAPIAvailable,
   isLiquidGlassAvailable,
@@ -13,6 +11,7 @@ import React, {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -21,7 +20,7 @@ import {
   Alert,
   Animated,
   Dimensions,
-  ImageBackground,
+  Image,
   Keyboard,
   KeyboardAvoidingView,
   LayoutAnimation,
@@ -39,38 +38,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTasks } from '../store/taskStore';
 import { blueGradient, depth, type Palette, usePalette } from '../theme/theme';
 import type { TaskItem } from '../types/task';
+import { AppIcon, type IconName } from './AppIcon';
 import { QuickAddModal } from './QuickAddModal';
 
-export type IconName = React.ComponentProps<typeof Ionicons>['name'];
+export type { IconName };
 
 export function supportsLiquidGlass(): boolean {
   return (
     Platform.OS === 'ios' &&
     isGlassEffectAPIAvailable() &&
     isLiquidGlassAvailable()
-  );
-}
-
-export function GlassActionGroup({
-  children,
-  spacing = 8,
-  style,
-}: {
-  children: React.ReactNode;
-  spacing?: number;
-  style?: React.ComponentProps<typeof View>['style'];
-}) {
-  if (supportsLiquidGlass()) {
-    return (
-      <GlassContainer spacing={spacing} style={[{ flexDirection: 'row', alignItems: 'center', gap: spacing }, style]}>
-        {children}
-      </GlassContainer>
-    );
-  }
-  return (
-    <View style={[{ flexDirection: 'row', alignItems: 'center', gap: spacing }, style]}>
-      {children}
-    </View>
   );
 }
 
@@ -312,14 +289,15 @@ export function Screen({
   onListDrop,
   onTaskDrop,
   allowDropAboveFirstHeading = false,
+  backgroundColor,
+  useNativeHeader = false,
 }: {
   children: React.ReactNode;
   fab?: boolean;
   avoidKeyboard?: boolean;
   onAdd?: () => void;
   dropDefaults?: {
-    projectId?: string;
-    areaId?: string;
+    listId?: string;
     dueAt?: number;
   };
   leftTarget?: ScreenLeftTarget;
@@ -327,6 +305,8 @@ export function Screen({
   onListDrop?: (slot: ScreenDropSlot) => void;
   onTaskDrop?: (task: TaskItem, slot: ScreenDropSlot) => void;
   allowDropAboveFirstHeading?: boolean;
+  backgroundColor?: string;
+  useNativeHeader?: boolean;
 }) {
   const p = usePalette();
   const insets = useSafeAreaInsets();
@@ -649,8 +629,8 @@ export function Screen({
 
       const { width: screenW, height: screenH } = Dimensions.get('window');
       const bottomY = screenH - (insetsBottomRef.current + 18) - 29;
-      const inboxX = 20 + 26;
-      const cancelX = screenW - 20 - 29;
+      const inboxX = 27 + 22;
+      const cancelX = screenW - 27 - 22;
 
       const distInbox = Math.hypot(moveX - inboxX, moveY - bottomY);
       const distCancel = Math.hypot(moveX - cancelX, moveY - bottomY);
@@ -659,17 +639,21 @@ export function Screen({
         hasLeftOriginRef.current = true;
       }
 
-      // Generous hysteresis for left target; tight corner-only zone for Cancel so it never hijacks lower list rows
-      const inboxThreshold = hoverTargetRef.current === 'inbox' ? 115 : 68;
+      // Symmetric tight corner-only zones for both targets so neither hijacks lower list rows
+      const inboxThreshold = hoverTargetRef.current === 'inbox' ? 60 : 44;
       const cancelThreshold = hoverTargetRef.current === 'cancel' ? 60 : 44;
-      const inCancelCorner = moveY >= bottomY - 38;
+      const inBottomCorner = moveY >= bottomY - 38;
       let nextHover: 'none' | 'inbox' | 'cancel' = 'none';
-      if (!hideLeftTargetRef.current && distInbox < inboxThreshold) {
+      if (
+        !hideLeftTargetRef.current &&
+        distInbox < inboxThreshold &&
+        (hoverTargetRef.current === 'inbox' || inBottomCorner)
+      ) {
         nextHover = 'inbox';
       } else if (
         hasLeftOriginRef.current &&
         distCancel < cancelThreshold &&
-        (hoverTargetRef.current === 'cancel' || inCancelCorner)
+        (hoverTargetRef.current === 'cancel' || inBottomCorner)
       ) {
         nextHover = 'cancel';
       }
@@ -1162,29 +1146,40 @@ export function Screen({
     [registerRow, canDragTask, draggingTaskId, beginTaskDrag, endTaskDragIfUnclaimed]
   );
 
+  const needsScreenResponder = Boolean(expandedTaskId || canDragTask);
+  const contentStyle = [styles.flex, !useNativeHeader && { paddingTop: insets.top }];
+
   const inner = (
     <GlassMenuContext.Provider value={glassMenuCtx}>
       <DropRegistryContext.Provider value={dropRegistryCtx}>
-        <View style={styles.flex} {...taskDragPanResponder.panHandlers}>
-          <Pressable
-            style={[styles.flex, { paddingTop: insets.top }]}
-            onPress={dismissActive}
-            accessible={false}
-          >
-            {children}
-          </Pressable>
-        </View>
+        {needsScreenResponder ? (
+          <View style={styles.flex} {...taskDragPanResponder.panHandlers}>
+            <Pressable
+              style={contentStyle}
+              onPress={dismissActive}
+              accessible={false}
+            >
+              {children}
+            </Pressable>
+          </View>
+        ) : (
+          <View style={contentStyle}>{children}</View>
+        )}
       </DropRegistryContext.Provider>
     </GlassMenuContext.Provider>
   );
 
   return (
-    <ImageBackground
-      source={grain}
-      resizeMode="repeat"
-      style={[styles.flex, { backgroundColor: p.canvas }]}
-      imageStyle={{ opacity: p.grainOpacity }}
-    >
+    <View style={[styles.flex, { backgroundColor: backgroundColor ?? p.canvas }]}>
+      <Image
+        source={grain}
+        resizeMode="repeat"
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          { width: '100%', height: '100%', opacity: p.grainOpacity },
+        ]}
+      />
       {avoidKeyboard ? (
         <KeyboardAvoidingView
           style={styles.flex}
@@ -1248,7 +1243,7 @@ export function Screen({
             ]}
           >
             {taskDragOverlay.task.completed ? (
-              <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+              <AppIcon name="checkmark" size={12} color="#FFFFFF" weight="bold" />
             ) : null}
           </View>
           <View style={styles.dragTaskBody}>
@@ -1281,7 +1276,7 @@ export function Screen({
             style={[
               styles.inboxDome,
               {
-                bottom: insets.bottom - 90,
+                bottom: insets.bottom - 68,
                 backgroundColor:
                   p.scheme === 'dark' ? '#363C4A' : '#4A515E',
                 opacity: inboxExpandAnim,
@@ -1289,7 +1284,7 @@ export function Screen({
                   {
                     scale: inboxExpandAnim.interpolate({
                       inputRange: [0, 1],
-                      outputRange: [0.22, 1],
+                      outputRange: [0.24, 1],
                     }),
                   },
                 ],
@@ -1301,13 +1296,13 @@ export function Screen({
             style={[
               styles.inboxDomeLabelWrap,
               {
-                bottom: insets.bottom + 94,
+                bottom: insets.bottom + 60,
                 opacity: inboxExpandAnim,
                 transform: [
                   {
                     translateY: inboxExpandAnim.interpolate({
                       inputRange: [0, 1],
-                      outputRange: [12, 0],
+                      outputRange: [10, 0],
                     }),
                   },
                 ],
@@ -1325,7 +1320,7 @@ export function Screen({
             style={[
               styles.inboxTargetSlot,
               {
-                bottom: insets.bottom + 21,
+                bottom: insets.bottom + 25,
                 opacity: Animated.multiply(
                   targetsAnim,
                   inboxExpandAnim.interpolate({
@@ -1353,9 +1348,9 @@ export function Screen({
                 },
               ]}
             >
-              <Ionicons
-                name={leftTarget?.icon ?? 'file-tray-outline'}
-                size={22}
+              <AppIcon
+                name={leftTarget?.icon ?? 'tray'}
+                size={20}
                 color="#FFFFFF"
               />
             </View>
@@ -1439,7 +1434,7 @@ export function Screen({
             },
           ]}
         >
-          <Ionicons name="close" size={20} color="#FFFFFF" />
+          <AppIcon name="xmark" size={18} color="#FFFFFF" weight="semibold" />
         </View>
       </Animated.View>
 
@@ -1460,29 +1455,50 @@ export function Screen({
             },
           ]}
         >
-          <View
-            accessibilityRole="button"
-            accessibilityLabel="Add to-do. Drag to place in list or drop on Inbox."
-            style={{
-              width: 58,
-              height: 58,
-              borderRadius: 29,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: p.blue,
-              backgroundImage: blueGradient(p),
-              boxShadow: depth(p).fab,
-            }}
-          >
-            <Ionicons name="add" size={34} color="#FFFFFF" />
-          </View>
+          {supportsLiquidGlass() ? (
+            <GlassView
+              glassEffectStyle="regular"
+              tintColor={p.blue}
+              isInteractive
+              accessibilityRole="button"
+              accessibilityLabel="Add to-do. Drag to place in list or drop on Inbox."
+              style={{
+                width: 58,
+                height: 58,
+                borderRadius: 29,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <AppIcon name="plus" size={28} color="#FFFFFF" weight="semibold" />
+            </GlassView>
+          ) : (
+            <View
+              accessibilityRole="button"
+              accessibilityLabel="Add to-do. Drag to place in list or drop on Inbox."
+              style={{
+                width: 58,
+                height: 58,
+                borderRadius: 29,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: p.blue,
+                backgroundImage: blueGradient(p),
+                boxShadow: depth(p).fab,
+              }}
+            >
+              <AppIcon name="plus" size={28} color="#FFFFFF" weight="semibold" />
+            </View>
+          )}
         </Animated.View>
       )}
 
-      <QuickAddModal
-        visible={quickAddOpen}
-        onClose={() => setQuickAddOpen(false)}
-      />
+      {quickAddOpen ? (
+        <QuickAddModal
+          visible
+          onClose={() => setQuickAddOpen(false)}
+        />
+      ) : null}
 
       {activeGlassMenu ? (
         <GlassMenuOverlay
@@ -1497,7 +1513,7 @@ export function Screen({
           }}
         />
       ) : null}
-    </ImageBackground>
+    </View>
   );
 }
 
@@ -1506,8 +1522,7 @@ function ExpandedTaskActionBar({ bottomOffset }: { bottomOffset: number }) {
   const p = usePalette();
   const {
     tasks,
-    projects,
-    areas,
+    lists,
     expandedTaskId,
     draftTaskId,
     setExpandedTaskId,
@@ -1529,18 +1544,11 @@ function ExpandedTaskActionBar({ bottomOffset }: { bottomOffset: number }) {
 
   const handleMove = () => {
     void Haptics.selectionAsync();
-    const activeProjects = projects.filter((pr) => !pr.completed);
-    const destinations: { label: string; projectId?: string; areaId?: string }[] = [
-      { label: 'Inbox', projectId: undefined, areaId: undefined },
-      ...activeProjects.map((pr) => ({
-        label: pr.name,
-        projectId: pr.id,
-        areaId: pr.areaId,
-      })),
-      ...areas.map((ar) => ({
-        label: ar.name,
-        projectId: undefined,
-        areaId: ar.id,
+    const destinations: { label: string; listId?: string }[] = [
+      { label: 'Inbox', listId: undefined },
+      ...lists.map((l) => ({
+        label: l.name,
+        listId: l.id,
       })),
     ];
 
@@ -1556,8 +1564,7 @@ function ExpandedTaskActionBar({ bottomOffset }: { bottomOffset: number }) {
           const dest = destinations[idx - 1];
           if (!dest) return;
           void updateTask(task.id, {
-            projectId: dest.projectId,
-            areaId: dest.areaId,
+            listId: dest.listId,
           });
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         }
@@ -1571,8 +1578,7 @@ function ExpandedTaskActionBar({ bottomOffset }: { bottomOffset: number }) {
             text: dest.label,
             onPress: () =>
               void updateTask(task.id, {
-                projectId: dest.projectId,
-                areaId: dest.areaId,
+                listId: dest.listId,
               }),
           })),
           { text: 'Cancel', style: 'cancel' as const },
@@ -1611,9 +1617,10 @@ function ExpandedTaskActionBar({ bottomOffset }: { bottomOffset: number }) {
             void addTask({
               title: task.title || 'Untitled To-Do',
               notes: task.notes,
-              projectId: task.projectId,
-              areaId: task.areaId,
+              listId: task.listId,
+              headingId: task.headingId,
               dueAt: task.dueAt,
+              hasTime: task.hasTime,
               alertMode: task.alertMode,
               snoozeMinutes: task.snoozeMinutes,
             });
@@ -1637,7 +1644,7 @@ function ExpandedTaskActionBar({ bottomOffset }: { bottomOffset: number }) {
         hitSlop={6}
         style={({ pressed }) => [styles.actionBarBtn, pressed && { opacity: 0.6 }]}
       >
-        <Ionicons name="arrow-forward" size={16} color={iconInk} />
+        <AppIcon name="arrow.right" size={15} color={iconInk} />
         <Text style={[styles.actionBarText, { color: iconInk }]}>Move</Text>
       </Pressable>
 
@@ -1654,7 +1661,7 @@ function ExpandedTaskActionBar({ bottomOffset }: { bottomOffset: number }) {
         accessibilityLabel="Delete to-do"
         style={({ pressed }) => [styles.actionBarIconBtn, pressed && { opacity: 0.6 }]}
       >
-        <Ionicons name="trash-outline" size={18} color={p.danger} />
+        <AppIcon name="trash" size={17} color={p.danger} />
       </Pressable>
 
       <View
@@ -1670,7 +1677,7 @@ function ExpandedTaskActionBar({ bottomOffset }: { bottomOffset: number }) {
         accessibilityLabel="More actions"
         style={({ pressed }) => [styles.actionBarIconBtn, pressed && { opacity: 0.6 }]}
       >
-        <Ionicons name="ellipsis-horizontal" size={18} color={iconInk} />
+        <AppIcon name="ellipsis" size={17} color={iconInk} />
       </Pressable>
     </>
   );
@@ -1699,33 +1706,6 @@ function ExpandedTaskActionBar({ bottomOffset }: { bottomOffset: number }) {
         </View>
       )}
     </View>
-  );
-}
-
-export function MagicPlus({ onPress }: { onPress?: () => void }) {
-  const p = usePalette();
-  return (
-    <Pressable
-      onPress={() => {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        if (onPress) onPress();
-      }}
-      accessibilityRole="button"
-      accessibilityLabel="Add to-do"
-      style={({ pressed }) => ({
-        width: 58,
-        height: 58,
-        borderRadius: 29,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: p.blue,
-        backgroundImage: blueGradient(p),
-        boxShadow: depth(p).fab,
-        transform: [{ scale: pressed ? 0.93 : 1 }],
-      })}
-    >
-      <Ionicons name="add" size={34} color="#FFFFFF" />
-    </Pressable>
   );
 }
 
@@ -1764,7 +1744,7 @@ export function CircleButton({
             justifyContent: 'center',
           }}
         >
-          <Ionicons name={icon} size={iconSize} color={tint ?? p.ink} />
+          <AppIcon name={icon} size={iconSize} color={tint ?? p.ink} />
         </GlassView>
       </Pressable>
     );
@@ -1787,7 +1767,7 @@ export function CircleButton({
         opacity: pressed ? 0.6 : 1,
       })}
     >
-      <Ionicons name={icon} size={iconSize} color={tint ?? p.ink} />
+      <AppIcon name={icon} size={iconSize} color={tint ?? p.ink} />
     </Pressable>
   );
 }
@@ -1857,8 +1837,8 @@ function GlassMenuOverlay({
           { opacity: dotsOpacity },
         ]}
       >
-        <Ionicons
-          name="ellipsis-horizontal"
+        <AppIcon
+          name="ellipsis"
           size={Math.round(anchor.height * 0.52)}
           color={p.ink}
         />
@@ -1911,9 +1891,9 @@ function GlassMenuOverlay({
                 {item.label}
               </Text>
               {item.icon ? (
-                <Ionicons
+                <AppIcon
                   name={item.icon}
-                  size={18}
+                  size={17}
                   color={item.destructive ? p.danger : p.inkSecondary}
                 />
               ) : null}
@@ -1969,7 +1949,7 @@ function GlassMenuOverlay({
 /** Liquid Glass circular menu button that morphs directly into a glass menu without a modal. */
 export function GlassMenuButton({
   items,
-  icon = 'ellipsis-horizontal',
+  icon = 'ellipsis',
   label = 'More options',
   size = 38,
   tint,
@@ -2025,7 +2005,7 @@ export function GlassMenuButton({
               justifyContent: 'center',
             }}
           >
-            <Ionicons name={icon} size={resolvedIconSize} color={tint ?? p.ink} />
+            <AppIcon name={icon} size={resolvedIconSize} color={tint ?? p.ink} />
           </GlassView>
         </Pressable>
       </View>
@@ -2055,7 +2035,7 @@ export function GlassMenuButton({
           opacity: pressed ? 0.6 : 1,
         })}
       >
-        <Ionicons name={icon} size={resolvedIconSize} color={tint ?? p.ink} />
+        <AppIcon name={icon} size={resolvedIconSize} color={tint ?? p.ink} />
       </Pressable>
     </View>
   );
@@ -2069,7 +2049,7 @@ export function ScreenHeader({
   subtitle,
   onMore,
   moreMenu,
-  moreIcon = 'ellipsis-horizontal',
+  moreIcon = 'ellipsis',
   back = true,
 }: {
   title: string;
@@ -2083,12 +2063,12 @@ export function ScreenHeader({
   back?: boolean;
 }) {
   const p = usePalette();
-  const s = makeHeaderStyles(p);
+  const s = useMemo(() => makeHeaderStyles(p), [p]);
   return (
     <View>
       <View style={s.topBar}>
         {back ? (
-          <CircleButton icon="chevron-back" label="Back" onPress={() => router.back()} />
+          <CircleButton icon="chevron.left" label="Back" onPress={() => router.back()} />
         ) : (
           <View style={s.spacer} />
         )}
@@ -2101,7 +2081,7 @@ export function ScreenHeader({
         )}
       </View>
       <View style={s.titleRow}>
-        {leading ?? (icon ? <Ionicons name={icon} size={28} color={iconColor ?? p.ink} /> : null)}
+        {leading ?? (icon ? <AppIcon name={icon} size={27} color={iconColor ?? p.ink} weight="semibold" /> : null)}
         <Text style={s.title} accessibilityRole="header">
           {title}
         </Text>
@@ -2145,7 +2125,7 @@ export function SectionHeading({
         transform: [{ translateY: shiftY }],
       }}
     >
-      {icon && <Ionicons name={icon} size={17} color={iconColor ?? p.ink} />}
+      {icon && <AppIcon name={icon} size={17} color={iconColor ?? p.ink} weight="semibold" />}
       <Text style={{ flex: 1, fontSize: 17, fontWeight: '700', color: color ?? p.ink }}>
         {title}
       </Text>
@@ -2236,15 +2216,15 @@ const styles = StyleSheet.create({
   },
   inboxDome: {
     position: 'absolute',
-    left: -90,
-    width: 270,
-    height: 270,
-    borderRadius: 135,
+    left: -64,
+    width: 200,
+    height: 200,
+    borderRadius: 100,
     zIndex: 38,
   },
   inboxDomeLabelWrap: {
     position: 'absolute',
-    left: 24,
+    left: 20,
     zIndex: 42,
   },
   inboxDomeLabel: {
@@ -2276,14 +2256,14 @@ const styles = StyleSheet.create({
   },
   inboxTargetSlot: {
     position: 'absolute',
-    left: 20,
+    left: 27,
     alignItems: 'center',
     zIndex: 40,
   },
   dropTargetCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },

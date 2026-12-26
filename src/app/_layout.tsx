@@ -19,7 +19,15 @@ export default function RootLayout() {
             contentStyle: { backgroundColor: p.canvas },
           }}
         >
-          <Stack.Screen name="index" />
+          <Stack.Screen
+            name="index"
+            options={{
+              headerShown: true,
+              headerTransparent: true,
+              headerTitle: '',
+              headerShadowVisible: false,
+            }}
+          />
           <Stack.Screen name="inbox" />
           <Stack.Screen name="today" />
           <Stack.Screen name="upcoming" />
@@ -29,8 +37,7 @@ export default function RootLayout() {
           <Stack.Screen name="deleted" />
           <Stack.Screen name="completed" />
           <Stack.Screen name="settings" />
-          <Stack.Screen name="area/[id]" />
-          <Stack.Screen name="project/[id]" />
+          <Stack.Screen name="list/[id]" />
           <Stack.Screen name="task/[id]" />
         </Stack>
       </TaskProvider>
