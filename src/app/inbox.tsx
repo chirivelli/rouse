@@ -28,11 +28,11 @@ export default function InboxScreen() {
       }}
     >
       <TaskScrollView contentContainerStyle={styles.scroll}>
-        <ScreenHeader icon="file-tray" iconColor={p.blue} title="Inbox" />
+        <ScreenHeader icon="tray.fill" iconColor={p.blue} title="Inbox" />
         {items.length === 0 ? (
           <EmptyState
             title="Inbox is clear"
-            copy="Quick thoughts land here until you move them to a project or area."
+            copy="Quick thoughts land here until you move them to a list."
             showExamples
           />
         ) : (

@@ -2,10 +2,9 @@ import { router } from 'expo-router';
 import React, { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { Screen, ScreenHeader, TaskScrollView } from '../components/Chrome';
+import { type IconName, Screen, ScreenHeader, TaskScrollView } from '../components/Chrome';
 import { EmptyState } from '../components/EmptyState';
 import { TaskRow } from '../components/TaskRow';
-import { TodayCalendarIcon } from '../components/TodayCalendarIcon';
 import { useTasks } from '../store/taskStore';
 import { selectTomorrow } from '../utils/groups';
 import { useNow } from '../utils/useNow';
@@ -42,13 +41,8 @@ export default function TomorrowScreen() {
     <Screen onAdd={handleAdd}>
       <TaskScrollView contentContainerStyle={styles.scroll}>
         <ScreenHeader
-          leading={
-            <TodayCalendarIcon
-              size={28}
-              color="#AF52DE"
-              day={tomorrowDate.getDate()}
-            />
-          }
+          icon={`${tomorrowDate.getDate()}.calendar` as IconName}
+          iconColor="#AF52DE"
           title="Tomorrow"
           subtitle={subtitle}
         />

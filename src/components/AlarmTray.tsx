@@ -1,4 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -7,6 +6,7 @@ import type { TaskItem } from '../types/task';
 import { effectiveTime } from '../utils/groups';
 import { formatCountdown, formatDueLabel, formatTimeShort } from '../utils/smartTimeParser';
 import { useNow } from '../utils/useNow';
+import { AppIcon } from './AppIcon';
 
 /**
  * A recessed "tray" listing armed alerts, modelled on Things' calendar-events
@@ -25,7 +25,7 @@ export function AlarmTray({
 }) {
   const p = usePalette();
   const s = useMemo(() => makeStyles(p), [p]);
-  const now = useNow();
+  const now = useNow(1000, Boolean(next));
 
   if (!next && lines.length === 0) return null;
 
@@ -35,7 +35,7 @@ export function AlarmTray({
     <View style={[s.tray, { boxShadow: depth(p).sunken }]}>
       {next && nextTime ? (
         <Pressable onPress={() => onOpen(next.id)} style={s.head}>
-          <Ionicons name="alarm" size={14} color={p.amber} />
+          <AppIcon name="alarm.fill" size={14} color={p.amber} />
           <Text style={s.headText}>
             {nextTime <= now ? 'Alarm ringing now' : 'Next alarm in '}
             {nextTime > now ? (

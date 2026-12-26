@@ -1,4 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -14,6 +13,7 @@ import {
   View,
 } from 'react-native';
 
+import { AppIcon, type IconName, resolveIconName } from '../../components/AppIcon';
 import { Checkbox } from '../../components/Checkbox';
 import { CircleButton, Screen } from '../../components/Chrome';
 import { DateTimePicker } from '../../components/DateTimePicker';
@@ -27,8 +27,7 @@ export default function TaskDetailScreen() {
   const s = useMemo(() => makeStyles(p), [p]);
   const {
     tasks,
-    areas,
-    projects,
+    lists,
     loaded,
     updateTask,
     deleteTask,
@@ -43,14 +42,18 @@ export default function TaskDetailScreen() {
   const [dueAt, setDueAt] = useState<number | undefined>(
     task?.snoozedUntil ?? task?.dueAt ?? (action === 'reschedule' ? Date.now() : undefined)
   );
+  const [hasTime, setHasTime] = useState<boolean>(
+    task?.snoozedUntil || task?.dueAt
+      ? task.hasTime !== false
+      : action === 'reschedule'
+  );
   const [alertMode, setAlertMode] = useState<AlertMode>(
     task?.alertMode === 'alarm' ? 'alarm' : 'notification'
   );
   const [snoozeMinutes, setSnoozeMinutes] = useState<number>(
     task?.snoozeMinutes ?? INITIAL_TASK_SNOOZE_MINUTES
   );
-  const [projectId, setProjectId] = useState<string | undefined>(task?.projectId);
-  const [areaId, setAreaId] = useState<string | undefined>(task?.areaId);
+  const [listId, setListId] = useState<string | undefined>(task?.listId);
 
   const hydratedId = useRef<string | null>(null);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -65,10 +68,14 @@ export default function TaskDetailScreen() {
       setDueAt(
         task.snoozedUntil ?? task.dueAt ?? (action === 'reschedule' ? Date.now() : undefined)
       );
+      setHasTime(
+        task.snoozedUntil || task.dueAt
+          ? task.hasTime !== false
+          : action === 'reschedule'
+      );
       setAlertMode(task.alertMode === 'alarm' ? 'alarm' : 'notification');
       setSnoozeMinutes(task.snoozeMinutes);
-      setProjectId(task.projectId);
-      setAreaId(task.areaId);
+      setListId(task.listId);
     }
   }, [task, action]);
 
@@ -118,10 +125,10 @@ export default function TaskDetailScreen() {
       title: title.trim(),
       notes: notes.trim() || undefined,
       dueAt,
+      hasTime: dueAt ? hasTime : undefined,
       alertMode: dueAt ? alertMode : 'none',
       snoozeMinutes,
-      projectId,
-      areaId,
+      listId,
     });
     goBack();
   };
@@ -156,7 +163,7 @@ export default function TaskDetailScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <View style={s.topBar}>
-          <CircleButton icon="chevron-back" label="Back" onPress={goBack} />
+          <CircleButton icon="chevron.left" label="Back" onPress={goBack} />
           <Text style={s.navTitle}>Details</Text>
           <Pressable
             onPress={() => void handleSave()}
@@ -226,6 +233,8 @@ export default function TaskDetailScreen() {
             <DateTimePicker
               dueAt={dueAt}
               onChangeDueAt={setDueAt}
+              hasTime={hasTime}
+              onChangeHasTime={setHasTime}
               alertMode={alertMode}
               onChangeAlertMode={setAlertMode}
               snoozeMinutes={snoozeMinutes}
@@ -235,43 +244,23 @@ export default function TaskDetailScreen() {
             />
           </View>
 
-          {/* Project / Area Assignment */}
+          {/* List Assignment */}
           <View style={s.section}>
             <Text style={s.sectionLabel}>List</Text>
             <View style={[s.groupCard, s.chipsCard]}>
               <ListPill
-                icon="file-tray-outline"
+                icon="tray"
                 label="Inbox"
-                active={!projectId && !areaId}
-                onPress={() => {
-                  setProjectId(undefined);
-                  setAreaId(undefined);
-                }}
+                active={!listId}
+                onPress={() => setListId(undefined)}
               />
-              {projects
-                .filter((pr) => !pr.completed)
-                .map((pr) => (
-                  <ListPill
-                    key={pr.id}
-                    icon="ellipse-outline"
-                    label={pr.name}
-                    active={projectId === pr.id}
-                    onPress={() => {
-                      setProjectId(pr.id);
-                      setAreaId(pr.areaId);
-                    }}
-                  />
-                ))}
-              {areas.map((ar) => (
+              {lists.map((l) => (
                 <ListPill
-                  key={ar.id}
-                  icon="cube-outline"
-                  label={ar.name}
-                  active={!projectId && areaId === ar.id}
-                  onPress={() => {
-                    setProjectId(undefined);
-                    setAreaId(ar.id);
-                  }}
+                  key={l.id}
+                  icon={resolveIconName(l.icon, 'list.bullet')}
+                  label={l.name}
+                  active={listId === l.id}
+                  onPress={() => setListId(l.id)}
                 />
               ))}
             </View>
@@ -283,7 +272,7 @@ export default function TaskDetailScreen() {
               onPress={handleDelete}
               style={({ pressed }) => [s.deleteCard, pressed && { opacity: 0.7 }]}
             >
-              <Ionicons name="trash-outline" size={17} color={p.danger} />
+              <AppIcon name="trash" size={16} color={p.danger} />
               <Text style={s.deleteText}>Delete To-Do</Text>
             </Pressable>
           </View>
@@ -299,7 +288,7 @@ function ListPill({
   active,
   onPress,
 }: {
-  icon: React.ComponentProps<typeof Ionicons>['name'];
+  icon: IconName;
   label: string;
   active: boolean;
   onPress: () => void;
@@ -323,7 +312,7 @@ function ListPill({
         borderColor: active ? p.blue : 'transparent',
       }}
     >
-      <Ionicons name={icon} size={14} color={active ? p.blue : p.inkSecondary} />
+      <AppIcon name={icon} size={14} color={active ? p.blue : p.inkSecondary} />
       <Text
         style={{
           fontSize: 14,

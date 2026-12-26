@@ -10,7 +10,6 @@ import {
 } from '../components/Chrome';
 import { EmptyState } from '../components/EmptyState';
 import { TaskRow } from '../components/TaskRow';
-import { UpcomingCalendarIcon } from '../components/TodayCalendarIcon';
 import { useTasks } from '../store/taskStore';
 import { type Palette, usePalette } from '../theme/theme';
 import { effectiveTime, selectUpcoming, startOfDay } from '../utils/groups';
@@ -131,7 +130,8 @@ export default function UpcomingScreen() {
     >
       <TaskScrollView contentContainerStyle={s.scroll}>
         <ScreenHeader
-          leading={<UpcomingCalendarIcon size={28} color={p.star} />}
+          icon="calendar"
+          iconColor={p.star}
           title="Upcoming"
         />
 

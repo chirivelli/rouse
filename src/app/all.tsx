@@ -19,11 +19,11 @@ export default function AllTasksScreen() {
   return (
     <Screen onAdd={() => void startDraftTask()}>
       <TaskScrollView contentContainerStyle={styles.scroll}>
-        <ScreenHeader icon="layers" iconColor={p.inkSecondary} title="All" />
+        <ScreenHeader icon="rectangle.stack.fill" iconColor={p.inkSecondary} title="All" />
         {items.length === 0 ? (
           <EmptyState
             title="All caught up"
-            copy="Every open to-do across Inbox, Areas, and Projects appears here."
+            copy="Every open to-do across Inbox and your Lists appears here."
             showExamples
           />
         ) : (

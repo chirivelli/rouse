@@ -1,4 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -15,6 +14,7 @@ import {
   View,
 } from 'react-native';
 
+import { AppIcon } from './AppIcon';
 import { useTasks } from '../store/taskStore';
 import { blueGradient, depth, type Palette, usePalette } from '../theme/theme';
 import type { AlertMode, ChecklistItem } from '../types/task';
@@ -27,8 +27,7 @@ import {
 interface QuickAddModalProps {
   visible: boolean;
   onClose: () => void;
-  defaultProjectId?: string;
-  defaultAreaId?: string;
+  defaultListId?: string;
 }
 
 function makeChecklistId(): string {
@@ -42,19 +41,17 @@ function makeChecklistId(): string {
 export function QuickAddModal({
   visible,
   onClose,
-  defaultProjectId,
-  defaultAreaId,
+  defaultListId,
 }: QuickAddModalProps) {
   const p = usePalette();
   const s = useMemo(() => makeStyles(p), [p]);
-  const { addTask, projects, areas, settings } = useTasks();
+  const { addTask, lists, settings } = useTasks();
 
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [checklist, setChecklist] = useState<ChecklistItem[]>([]);
   const [focusChecklistId, setFocusChecklistId] = useState<string | null>(null);
-  const [projectId, setProjectId] = useState<string | undefined>(defaultProjectId);
-  const [areaId, setAreaId] = useState<string | undefined>(defaultAreaId);
+  const [listId, setListId] = useState<string | undefined>(defaultListId);
   const [manualDueAt, setManualDueAt] = useState<number | undefined>(undefined);
   const [alarmEnabled, setAlarmEnabled] = useState(
     settings.defaultAlertMode === 'alarm'
@@ -66,12 +63,11 @@ export function QuickAddModal({
       setNotes('');
       setChecklist([]);
       setFocusChecklistId(null);
-      setProjectId(defaultProjectId);
-      setAreaId(defaultAreaId);
+      setListId(defaultListId);
       setManualDueAt(undefined);
       setAlarmEnabled(settings.defaultAlertMode === 'alarm');
     }
-  }, [visible, defaultProjectId, defaultAreaId, settings.defaultAlertMode]);
+  }, [visible, defaultListId, settings.defaultAlertMode]);
 
   const detection = useMemo(() => {
     if (!settings.smartTimeDetectionEnabled || !title.trim()) return null;
@@ -82,29 +78,19 @@ export function QuickAddModal({
   const canSave = title.trim().length > 0;
 
   const destinationLabel = useMemo(() => {
-    if (projectId) {
-      return projects.find((pr) => pr.id === projectId)?.name ?? 'Inbox';
-    }
-    if (areaId) {
-      return areas.find((ar) => ar.id === areaId)?.name ?? 'Inbox';
+    if (listId) {
+      return lists.find((l) => l.id === listId)?.name ?? 'Inbox';
     }
     return 'Inbox';
-  }, [projectId, areaId, projects, areas]);
+  }, [listId, lists]);
 
   const pickDestination = () => {
     void Haptics.selectionAsync();
-    const activeProjects = projects.filter((pr) => !pr.completed);
-    const options: { label: string; projectId?: string; areaId?: string }[] = [
-      { label: 'Inbox', projectId: undefined, areaId: undefined },
-      ...activeProjects.map((pr) => ({
-        label: pr.name,
-        projectId: pr.id,
-        areaId: pr.areaId,
-      })),
-      ...areas.map((ar) => ({
-        label: ar.name,
-        projectId: undefined,
-        areaId: ar.id,
+    const options: { label: string; listId?: string }[] = [
+      { label: 'Inbox', listId: undefined },
+      ...lists.map((l) => ({
+        label: l.name,
+        listId: l.id,
       })),
     ];
 
@@ -119,8 +105,7 @@ export function QuickAddModal({
           if (idx === 0) return;
           const picked = options[idx - 1];
           if (!picked) return;
-          setProjectId(picked.projectId);
-          setAreaId(picked.areaId);
+          setListId(picked.listId);
         }
       );
     }
@@ -195,8 +180,7 @@ export function QuickAddModal({
       title: cleanTitle,
       notes: notes.trim() || undefined,
       checklist: cleanedChecklist.length > 0 ? cleanedChecklist : undefined,
-      projectId,
-      areaId,
+      listId,
       dueAt: effectiveDue,
       alertMode,
       detectedPhrase: detection?.matchedText,
@@ -259,7 +243,7 @@ export function QuickAddModal({
                   accessibilityLabel="Close"
                   style={({ pressed }) => [s.closeBtn, pressed && { opacity: 0.6 }]}
                 >
-                  <Ionicons name="close" size={17} color={p.inkSecondary} />
+                  <AppIcon name="xmark" size={15} color={p.inkSecondary} weight="semibold" />
                 </Pressable>
               </View>
 
@@ -297,7 +281,7 @@ export function QuickAddModal({
                           }
                           hitSlop={8}
                         >
-                          <Ionicons name="close" size={14} color={p.inkTertiary} />
+                          <AppIcon name="xmark" size={13} color={p.inkTertiary} />
                         </Pressable>
                       </View>
                     </React.Fragment>
@@ -309,10 +293,14 @@ export function QuickAddModal({
               <View style={s.toolsRow}>
                 <View style={s.tagsSlot}>
                   {effectiveDue ? (
-                    <Pressable onPress={pickQuickWhen} style={s.dueTag}>
-                      <Ionicons
-                        name={alarmEnabled ? 'alarm' : 'calendar-outline'}
-                        size={12}
+                    <Pressable
+                      onPress={pickQuickWhen}
+                      hitSlop={8}
+                      style={({ pressed }) => [s.dueTag, pressed && { opacity: 0.7 }]}
+                    >
+                      <AppIcon
+                        name={alarmEnabled ? 'alarm.fill' : 'calendar'}
+                        size={13}
                         color={alarmEnabled ? p.amberInk : p.blue}
                       />
                       <Text
@@ -328,18 +316,20 @@ export function QuickAddModal({
                 </View>
 
                 <View style={s.iconStrip}>
-                  <Pressable
-                    onPress={pickQuickWhen}
-                    hitSlop={8}
-                    accessibilityLabel="Schedule"
-                    style={({ pressed }) => [pressed && { opacity: 0.5 }]}
-                  >
-                    <Ionicons
-                      name="calendar-outline"
-                      size={19}
-                      color={effectiveDue ? p.blue : p.inkTertiary}
-                    />
-                  </Pressable>
+                  {!effectiveDue && (
+                    <Pressable
+                      onPress={pickQuickWhen}
+                      hitSlop={8}
+                      accessibilityLabel="Schedule"
+                      style={({ pressed }) => [pressed && { opacity: 0.5 }]}
+                    >
+                      <AppIcon
+                        name="calendar"
+                        size={19}
+                        color={p.inkTertiary}
+                      />
+                    </Pressable>
+                  )}
                   <Pressable
                     onPress={() => {
                       void Haptics.selectionAsync();
@@ -349,8 +339,8 @@ export function QuickAddModal({
                     accessibilityLabel="Toggle alarm"
                     style={({ pressed }) => [pressed && { opacity: 0.5 }]}
                   >
-                    <Ionicons
-                      name={alarmEnabled ? 'alarm' : 'alarm-outline'}
+                    <AppIcon
+                      name={alarmEnabled ? 'alarm.fill' : 'alarm'}
                       size={19}
                       color={alarmEnabled && effectiveDue ? p.amberInk : p.inkTertiary}
                     />
@@ -361,8 +351,8 @@ export function QuickAddModal({
                     accessibilityLabel="Add checklist"
                     style={({ pressed }) => [pressed && { opacity: 0.5 }]}
                   >
-                    <Ionicons
-                      name="list-outline"
+                    <AppIcon
+                      name="list.bullet"
                       size={19}
                       color={checklist.length > 0 ? p.blue : p.inkTertiary}
                     />
@@ -378,15 +368,9 @@ export function QuickAddModal({
                 hitSlop={8}
                 style={({ pressed }) => [s.destBtn, pressed && { opacity: 0.65 }]}
               >
-                <Ionicons
-                  name={
-                    projectId
-                      ? 'ellipse-outline'
-                      : areaId
-                        ? 'cube-outline'
-                        : 'file-tray-outline'
-                  }
-                  size={16}
+                <AppIcon
+                  name={listId ? 'list.bullet' : 'tray'}
+                  size={15}
                   color={p.inkSecondary}
                 />
                 <Text style={s.destText} numberOfLines={1}>
@@ -554,13 +538,9 @@ function makeStyles(p: Palette) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 5,
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-      borderRadius: 7,
-      backgroundColor: p.sunken,
     },
     dueTagText: {
-      fontSize: 12,
+      fontSize: 13,
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
     },

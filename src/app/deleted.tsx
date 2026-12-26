@@ -1,4 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo } from 'react';
 import {
   Alert,
@@ -9,6 +8,7 @@ import {
   View,
 } from 'react-native';
 
+import { AppIcon } from '../components/AppIcon';
 import { type GlassMenuItem, Screen, ScreenHeader, TaskScrollView } from '../components/Chrome';
 import { EmptyState } from '../components/EmptyState';
 import { useTasks } from '../store/taskStore';
@@ -45,7 +45,7 @@ export default function DeletedScreen() {
       ? [
           {
             label: 'Empty Deleted',
-            icon: 'trash-outline',
+            icon: 'trash',
             destructive: true,
             onPress: confirmEmpty,
           },
@@ -79,7 +79,7 @@ export default function DeletedScreen() {
     <Screen fab={false}>
       <TaskScrollView contentContainerStyle={s.scroll}>
         <ScreenHeader
-          icon="trash"
+          icon="trash.fill"
           iconColor={p.danger}
           title="Deleted"
           moreMenu={deletedMenu}
@@ -121,7 +121,7 @@ export default function DeletedScreen() {
                       pressed && { opacity: 0.65 },
                     ]}
                   >
-                    <Ionicons name="arrow-undo" size={16} color={p.blue} />
+                    <AppIcon name="arrow.uturn.backward" size={15} color={p.blue} />
                   </Pressable>
                   <Pressable
                     onPress={() => handlePermanentDelete(t.id, t.title)}
@@ -133,7 +133,7 @@ export default function DeletedScreen() {
                       pressed && { opacity: 0.65 },
                     ]}
                   >
-                    <Ionicons name="trash-outline" size={16} color={p.danger} />
+                    <AppIcon name="trash" size={15} color={p.danger} />
                   </Pressable>
                 </View>
               </View>

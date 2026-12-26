@@ -11,7 +11,6 @@ import {
 } from '../components/Chrome';
 import { EmptyState } from '../components/EmptyState';
 import { TaskRow } from '../components/TaskRow';
-import { TodayCalendarIcon } from '../components/TodayCalendarIcon';
 import { useTasks } from '../store/taskStore';
 import { usePalette } from '../theme/theme';
 import type { TaskItem } from '../types/task';
@@ -63,7 +62,7 @@ export default function TodayScreen() {
     {
       key: 'overdue',
       title: 'Overdue',
-      icon: 'alert-circle',
+      icon: 'exclamationmark.circle.fill',
       iconColor: p.danger,
       color: p.danger,
       items: today.overdue,
@@ -71,28 +70,28 @@ export default function TodayScreen() {
     {
       key: 'morning',
       title: 'Morning',
-      icon: 'sunny',
+      icon: 'sun.max.fill',
       iconColor: p.star,
       items: today.morning,
     },
     {
       key: 'afternoon',
       title: 'Afternoon',
-      icon: 'partly-sunny',
+      icon: 'cloud.sun.fill',
       iconColor: p.amber,
       items: today.afternoon,
     },
     {
       key: 'evening',
       title: 'Evening',
-      icon: 'moon',
+      icon: 'moon.fill',
       iconColor: p.evening,
       items: today.evening,
     },
     {
       key: 'night',
       title: 'Night',
-      icon: 'cloudy-night',
+      icon: 'cloud.moon.fill',
       iconColor: p.evening,
       items: today.night,
     },
@@ -104,7 +103,8 @@ export default function TodayScreen() {
     <Screen onAdd={() => void startDraftTask()}>
       <TaskScrollView contentContainerStyle={styles.scroll}>
         <ScreenHeader
-          leading={<TodayCalendarIcon size={28} color={p.danger} day={new Date(now).getDate()} />}
+          icon={`${new Date(now).getDate()}.calendar` as IconName}
+          iconColor={p.badge}
           title="Today"
           subtitle={subtitle}
         />

@@ -1,8 +1,8 @@
-import { Ionicons } from '@expo/vector-icons';
 import React, { useRef } from 'react';
 import { Animated, Pressable } from 'react-native';
 
 import { usePalette } from '../theme/theme';
+import { AppIcon } from './AppIcon';
 
 interface CheckboxProps {
   checked: boolean;
@@ -53,7 +53,7 @@ export function Checkbox({
         }}
       >
         {checked && (
-          <Ionicons name="checkmark" size={Math.round(size * 0.74)} color="#FFFFFF" />
+          <AppIcon name="checkmark" size={Math.round(size * 0.68)} color="#FFFFFF" weight="bold" />
         )}
       </Animated.View>
     </Pressable>

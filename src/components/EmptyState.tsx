@@ -1,9 +1,9 @@
-import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useTasks } from '../store/taskStore';
 import { usePalette } from '../theme/theme';
+import { AppIcon } from './AppIcon';
 
 const EXAMPLES = [
   'Check the oven in 12m',
@@ -38,7 +38,7 @@ export function EmptyState({
                 { backgroundColor: p.sunken, opacity: pressed ? 0.6 : 1 },
               ]}
             >
-              <Ionicons name="sparkles" size={13} color={p.blue} />
+              <AppIcon name="sparkles" size={13} color={p.blue} />
               <Text style={[styles.exampleText, { color: p.ink }]}>{draft}</Text>
             </Pressable>
           ))}

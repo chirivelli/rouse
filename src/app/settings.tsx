@@ -1,4 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as Linking from 'expo-linking';
 import React, { useMemo, useState } from 'react';
@@ -13,6 +12,7 @@ import {
   View,
 } from 'react-native';
 
+import { AppIcon } from '../components/AppIcon';
 import { Screen, ScreenHeader, SectionHeading } from '../components/Chrome';
 import { scheduleTestAlarm } from '../services/alertService';
 import { useTasks } from '../store/taskStore';
@@ -62,7 +62,7 @@ export default function SettingsScreen() {
   return (
     <Screen fab={false}>
       <ScrollView contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}>
-        <ScreenHeader icon="settings" iconColor={p.inkTertiary} title="Settings" />
+        <ScreenHeader icon="gearshape.fill" iconColor={p.inkTertiary} title="Settings" />
 
         <SectionHeading title="New to-dos alert with" color={p.blueHeading} />
         {alertOptions.map((o) => {
@@ -79,7 +79,7 @@ export default function SettingsScreen() {
                 <Text style={s.rowTitle}>{o.label}</Text>
                 <Text style={s.rowCopy}>{o.copy}</Text>
               </View>
-              {selected && <Ionicons name="checkmark" size={20} color={p.blue} />}
+              {selected && <AppIcon name="checkmark" size={17} color={p.blue} weight="semibold" />}
             </Pressable>
           );
         })}

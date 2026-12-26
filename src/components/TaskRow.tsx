@@ -1,4 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -25,6 +24,7 @@ import {
   parseSmartTime,
   type HighlightSpan,
 } from '../utils/smartTimeParser';
+import { AppIcon } from './AppIcon';
 import { Checkbox } from './Checkbox';
 import { useDropRowRegistration, useEnsureVisible, useTaskDrag } from './Chrome';
 
@@ -58,8 +58,7 @@ export function TaskRow({
   const p = usePalette();
   const s = useMemo(() => makeStyles(p), [p]);
   const {
-    projects,
-    areas,
+    lists,
     updateTask,
     deleteTask,
     settings,
@@ -194,14 +193,11 @@ export function TaskRow({
 
   const contextLabel = useMemo(() => {
     if (hideContext) return undefined;
-    if (task.projectId) {
-      return projects.find((pr) => pr.id === task.projectId)?.name;
-    }
-    if (task.areaId) {
-      return areas.find((a) => a.id === task.areaId)?.name;
+    if (task.listId) {
+      return lists.find((l) => l.id === task.listId)?.name;
     }
     return undefined;
-  }, [hideContext, task.projectId, task.areaId, projects, areas]);
+  }, [hideContext, task.listId, lists]);
 
   const now = Date.now();
   const time = effectiveTime(task);
@@ -359,7 +355,7 @@ export function TaskRow({
               accessibilityLabel="Task details"
               style={({ pressed }) => [s.infoBtn, pressed && { opacity: 0.55 }]}
             >
-              <Ionicons name="information-circle-outline" size={21} color={p.blue} />
+              <AppIcon name="info.circle" size={20} color={p.blue} />
             </Pressable>
           </View>
 
@@ -378,7 +374,7 @@ export function TaskRow({
                       style={s.checklistCheck}
                     >
                       {item.completed ? (
-                        <Ionicons name="checkmark" size={15} color={p.inkTertiary} />
+                        <AppIcon name="checkmark" size={14} color={p.inkTertiary} weight="semibold" />
                       ) : (
                         <View style={s.checklistCircle} />
                       )}
@@ -404,7 +400,7 @@ export function TaskRow({
                       accessibilityLabel="Remove checklist item"
                       style={({ pressed }) => [s.checklistRemove, pressed && { opacity: 0.5 }]}
                     >
-                      <Ionicons name="close" size={14} color={p.inkTertiary} />
+                      <AppIcon name="xmark" size={13} color={p.inkTertiary} />
                     </Pressable>
                   </View>
                 </React.Fragment>
@@ -421,17 +417,18 @@ export function TaskRow({
                     commitAndClose();
                     onPress();
                   }}
+                  hitSlop={8}
                   style={({ pressed }) => [s.dueTag, pressed && { opacity: 0.7 }]}
                 >
-                  <Ionicons
+                  <AppIcon
                     name={
                       alarmOn
-                        ? 'alarm'
+                        ? 'alarm.fill'
                         : task.alertMode === 'notification'
-                          ? 'notifications'
-                          : 'calendar-outline'
+                          ? 'bell.fill'
+                          : 'calendar'
                     }
-                    size={12}
+                    size={13}
                     color={alarmOn ? p.amberInk : p.blue}
                   />
                   <Text
@@ -448,22 +445,24 @@ export function TaskRow({
             </View>
 
             <View style={s.iconStrip}>
-              <Pressable
-                onPress={() => {
-                  commitAndClose();
-                  onPress();
-                }}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Schedule date and time"
-                style={({ pressed }) => [s.stripIconBtn, pressed && { opacity: 0.5 }]}
-              >
-                <Ionicons
-                  name="calendar-outline"
-                  size={19}
-                  color={displayDue ? p.blue : p.inkTertiary}
-                />
-              </Pressable>
+              {!displayDue && (
+                <Pressable
+                  onPress={() => {
+                    commitAndClose();
+                    onPress();
+                  }}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Schedule date and time"
+                  style={({ pressed }) => [s.stripIconBtn, pressed && { opacity: 0.5 }]}
+                >
+                  <AppIcon
+                    name="calendar"
+                    size={19}
+                    color={p.inkTertiary}
+                  />
+                </Pressable>
+              )}
 
               <Pressable
                 onPress={() => toggleAlarm(!alarmOn)}
@@ -473,8 +472,8 @@ export function TaskRow({
                 accessibilityState={{ checked: alarmOn }}
                 style={({ pressed }) => [s.stripIconBtn, pressed && { opacity: 0.5 }]}
               >
-                <Ionicons
-                  name={alarmOn ? 'alarm' : 'alarm-outline'}
+                <AppIcon
+                  name={alarmOn ? 'alarm.fill' : 'alarm'}
                   size={19}
                   color={alarmOn ? p.amberInk : p.inkTertiary}
                 />
@@ -487,8 +486,8 @@ export function TaskRow({
                 accessibilityLabel="Add checklist item"
                 style={({ pressed }) => [s.stripIconBtn, pressed && { opacity: 0.5 }]}
               >
-                <Ionicons
-                  name="list-outline"
+                <AppIcon
+                  name="list.bullet"
                   size={19}
                   color={draftChecklist.length > 0 ? p.blue : p.inkTertiary}
                 />
@@ -513,9 +512,9 @@ export function TaskRow({
             : p.inkTertiary;
     const icon =
       task.alertMode === 'alarm'
-        ? 'alarm'
+        ? ('alarm.fill' as const)
         : task.alertMode === 'notification'
-          ? 'notifications'
+          ? ('bell.fill' as const)
           : null;
     const differentDay = startOfDay(time) !== startOfDay(now);
     const when = !taskHasTime
@@ -525,7 +524,7 @@ export function TaskRow({
         : formatTimeShort(time);
     meta = (
       <View style={s.metaRow}>
-        {icon && <Ionicons name={icon} size={12} color={color} />}
+        {icon && <AppIcon name={icon} size={12} color={color} />}
         <Text style={[s.metaText, { color }]}>
           {snoozed ? `Snoozed to ${when}` : when}
         </Text>
@@ -579,7 +578,7 @@ export function TaskRow({
           </Text>
           {checklistCount > 0 && (
             <View style={s.inlineIndicators}>
-              <Ionicons name="list-outline" size={14} color={p.inkTertiary} />
+              <AppIcon name="list.bullet" size={14} color={p.inkTertiary} />
             </View>
           )}
         </View>
@@ -796,13 +795,9 @@ function makeStyles(p: Palette) {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 5,
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-      borderRadius: 7,
-      backgroundColor: p.sunken,
     },
     dueTagText: {
-      fontSize: 12,
+      fontSize: 13,
       fontWeight: '600',
       fontVariant: ['tabular-nums'],
     },

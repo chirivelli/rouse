@@ -1,4 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
 import RNDateTimePicker, {
   type DateTimePickerEvent,
 } from '@react-native-community/datetimepicker';
@@ -17,6 +16,7 @@ import {
 import { type Palette, usePalette } from '../theme/theme';
 import type { AlertMode } from '../types/task';
 import { formatTimeShort } from '../utils/smartTimeParser';
+import { AppIcon } from './AppIcon';
 import { SnoozePicker } from './SnoozePicker';
 
 const ACCORDION_DURATION = 260;
@@ -102,6 +102,8 @@ const collapsibleStyles = StyleSheet.create({
 interface NativeDateTimeCardProps {
   dueAt: number | undefined;
   onChangeDueAt: (timestampMs: number | undefined) => void;
+  hasTime: boolean;
+  onChangeHasTime: (hasTime: boolean) => void;
   alertMode: AlertMode;
   onChangeAlertMode: (mode: AlertMode) => void;
   snoozeMinutes: number;
@@ -113,6 +115,8 @@ interface NativeDateTimeCardProps {
 export function DateTimePicker({
   dueAt,
   onChangeDueAt,
+  hasTime,
+  onChangeHasTime,
   alertMode,
   onChangeAlertMode,
   snoozeMinutes,
@@ -124,11 +128,16 @@ export function DateTimePicker({
   const s = useMemo(() => makeStyles(p), [p]);
 
   const hasDate = dueAt !== undefined;
+  const timeEnabled = hasDate && hasTime;
   const isAlarm = alertMode === 'alarm';
   const activeDate = useMemo(() => new Date(dueAt ?? Date.now()), [dueAt]);
 
   const [openSection, setOpenSection] = useState<'date' | 'time' | 'snooze' | 'none'>(
-    hasDate ? initialOpen : 'none'
+    hasDate
+      ? initialOpen === 'time' && !hasTime
+        ? 'none'
+        : initialOpen
+      : 'none'
   );
 
   useEffect(() => {
@@ -166,26 +175,41 @@ export function DateTimePicker({
 
   const handleToggleDate = (enabled: boolean) => {
     if (enabled) {
-      const base = new Date(Date.now() + 60 * 60 * 1000);
-      base.setMinutes(0, 0, 0);
+      const base = new Date();
+      base.setHours(0, 0, 0, 0);
       commitDate(base);
+      onChangeHasTime(false);
       if (alertMode === 'none') onChangeAlertMode('notification');
       setOpenSection('date');
     } else {
       onChangeDueAt(undefined);
+      onChangeHasTime(false);
       setOpenSection('none');
     }
   };
 
   const handleToggleTime = (enabled: boolean) => {
     if (enabled) {
-      const base = dueAt ? new Date(dueAt) : new Date(Date.now() + 60 * 60 * 1000);
-      if (!dueAt) base.setMinutes(0, 0, 0);
+      const nextHour = new Date(Date.now() + 60 * 60 * 1000);
+      nextHour.setMinutes(0, 0, 0);
+      const base = dueAt ? new Date(dueAt) : new Date(nextHour);
+      if (dueAt) {
+        base.setHours(nextHour.getHours(), 0, 0, 0);
+      }
       commitDate(base);
+      onChangeHasTime(true);
       if (alertMode === 'none') onChangeAlertMode('notification');
       setOpenSection('time');
     } else {
-      setOpenSection('none');
+      onChangeHasTime(false);
+      if (dueAt) {
+        const base = new Date(dueAt);
+        base.setHours(0, 0, 0, 0);
+        commitDate(base);
+      }
+      if (openSection === 'time') {
+        setOpenSection('none');
+      }
     }
   };
 
@@ -193,6 +217,9 @@ export function DateTimePicker({
     if (!selected) return;
     const base = new Date(dueAt ?? Date.now());
     base.setFullYear(selected.getFullYear(), selected.getMonth(), selected.getDate());
+    if (!hasTime) {
+      base.setHours(0, 0, 0, 0);
+    }
     commitDate(base);
   };
 
@@ -201,6 +228,7 @@ export function DateTimePicker({
     const base = new Date(dueAt ?? Date.now());
     base.setHours(selected.getHours(), selected.getMinutes(), 0, 0);
     commitDate(base);
+    if (!hasTime) onChangeHasTime(true);
   };
 
   return (
@@ -214,7 +242,7 @@ export function DateTimePicker({
         style={s.row}
       >
         <View style={s.iconWrap}>
-          <Ionicons name="calendar-outline" size={20} color={p.inkSecondary} />
+          <AppIcon name="calendar" size={19} color={p.inkSecondary} />
         </View>
         <View style={s.rowText}>
           <Text style={s.rowTitle}>Date</Text>
@@ -248,27 +276,27 @@ export function DateTimePicker({
       {/* Row 2: Time */}
       <Pressable
         onPress={() => {
-          if (hasDate) toggleSection('time');
+          if (timeEnabled) toggleSection('time');
           else handleToggleTime(true);
         }}
         style={s.row}
       >
         <View style={s.iconWrap}>
-          <Ionicons name="time-outline" size={20} color={p.inkSecondary} />
+          <AppIcon name="clock" size={19} color={p.inkSecondary} />
         </View>
         <View style={s.rowText}>
           <Text style={s.rowTitle}>Time</Text>
-          {hasDate ? <Text style={s.rowValue}>{formatTimeShort(dueAt)}</Text> : null}
+          {timeEnabled ? <Text style={s.rowValue}>{formatTimeShort(dueAt)}</Text> : null}
         </View>
         <Switch
-          value={hasDate}
+          value={timeEnabled}
           onValueChange={handleToggleTime}
           trackColor={{ false: p.hairline, true: '#34C759' }}
         />
       </Pressable>
 
       {/* Native iOS Time Spinner Wheel (UIDatePicker) */}
-      <Collapsible open={hasDate && openSection === 'time'} estimatedHeight={200}>
+      <Collapsible open={timeEnabled && openSection === 'time'} estimatedHeight={200}>
         <View style={s.nativePickerWrap}>
           <View style={s.divider} />
           <RNDateTimePicker
@@ -288,9 +316,9 @@ export function DateTimePicker({
           <View style={s.divider} />
           <View style={s.row}>
             <View style={s.iconWrap}>
-              <Ionicons
-                name="alarm-outline"
-                size={20}
+              <AppIcon
+                name="alarm"
+                size={19}
                 color={isAlarm ? p.amber : p.inkSecondary}
               />
             </View>
@@ -323,7 +351,7 @@ export function DateTimePicker({
           <View style={s.divider} />
           <Pressable onPress={() => toggleSection('snooze')} style={s.row}>
             <View style={s.iconWrap}>
-              <Ionicons name="timer-outline" size={20} color={p.inkSecondary} />
+              <AppIcon name="timer" size={19} color={p.inkSecondary} />
             </View>
             <Text style={[s.rowTitle, s.flex]}>Snooze Duration</Text>
             <Text style={s.snoozeValue}>{snoozeMinutes} min</Text>
@@ -348,7 +376,7 @@ export function DateTimePicker({
                 pressed && { opacity: 0.7 },
               ]}
             >
-              <Ionicons name="alarm-outline" size={16} color={p.amberInk} />
+              <AppIcon name="alarm" size={16} color={p.amberInk} />
               <Text style={s.snoozeNowText}>
                 Snooze now for {snoozeMinutes} min
               </Text>

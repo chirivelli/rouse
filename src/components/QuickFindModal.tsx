@@ -1,4 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { router, type Href } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -16,11 +15,8 @@ import {
 
 import { useTasks } from '../store/taskStore';
 import { depth, type Palette, usePalette } from '../theme/theme';
-import { projectProgress } from '../utils/groups';
-import { AreaIcon } from './AreaIcon';
-import type { IconName } from './Chrome';
-import { ProjectRing } from './ProjectRing';
-import { TodayCalendarIcon, UpcomingCalendarIcon } from './TodayCalendarIcon';
+import { AppIcon, type IconName } from './AppIcon';
+import { ListIcon } from './ListIcon';
 
 interface QuickFindModalProps {
   visible: boolean;
@@ -41,18 +37,11 @@ type SearchResult =
     }
   | {
       key: string;
-      kind: 'area';
-      label: string;
-      icon?: string;
-      color?: string;
-      href: Href;
-    }
-  | {
-      key: string;
-      kind: 'project';
+      kind: 'list';
       label: string;
       subtitle?: string;
-      ratio: number;
+      icon?: string;
+      color?: string;
       href: Href;
     }
   | {
@@ -67,7 +56,7 @@ type SearchResult =
 export function QuickFindModal({ visible, onClose }: QuickFindModalProps) {
   const p = usePalette();
   const s = useMemo(() => makeStyles(p), [p]);
-  const { tasks, areas, projects } = useTasks();
+  const { tasks, lists } = useTasks();
   const [query, setQuery] = useState('');
 
   useEffect(() => {
@@ -78,29 +67,23 @@ export function QuickFindModal({ visible, onClose }: QuickFindModalProps) {
 
   const smartLists = useMemo(
     () => [
-      { id: 'inbox', label: 'Inbox', icon: 'file-tray' as IconName, color: p.blue, href: '/inbox' as Href },
-      { id: 'today', label: 'Today', icon: 'calendar' as IconName, isToday: true, color: p.danger, href: '/today' as Href },
-      { id: 'upcoming', label: 'Upcoming', icon: 'calendar-outline' as IconName, isUpcoming: true, color: p.star, href: '/upcoming' as Href },
+      { id: 'inbox', label: 'Inbox', icon: 'tray.fill' as IconName, color: p.blue, href: '/inbox' as Href },
+      { id: 'today', label: 'Today', icon: 'calendar' as IconName, isToday: true, color: p.badge, href: '/today' as Href },
+      { id: 'upcoming', label: 'Upcoming', icon: 'calendar' as IconName, isUpcoming: true, color: p.star, href: '/upcoming' as Href },
       { id: 'tomorrow', label: 'Tomorrow', icon: 'calendar' as IconName, isTomorrow: true, color: '#AF52DE', href: '/tomorrow' as Href },
-      { id: 'all', label: 'All', icon: 'layers' as IconName, color: p.inkSecondary, href: '/all' as Href },
-      { id: 'alarms', label: 'Alarms', icon: 'alarm' as IconName, color: p.danger, href: '/alarms' as Href },
-      { id: 'completed', label: 'Completed', icon: 'checkmark-circle' as IconName, color: p.completed, href: '/completed' as Href },
-      { id: 'deleted', label: 'Deleted', icon: 'trash' as IconName, color: p.danger, href: '/deleted' as Href },
+      { id: 'all', label: 'All', icon: 'rectangle.stack.fill' as IconName, color: p.inkSecondary, href: '/all' as Href },
+      { id: 'alarms', label: 'Alarms', icon: 'alarm.fill' as IconName, color: p.amber, href: '/alarms' as Href },
+      { id: 'completed', label: 'Completed', icon: 'checkmark.circle.fill' as IconName, color: p.completed, href: '/completed' as Href },
+      { id: 'deleted', label: 'Deleted', icon: 'trash.fill' as IconName, color: p.danger, href: '/deleted' as Href },
     ],
     [p]
   );
 
-  const areaById = useMemo(() => {
+  const listById = useMemo(() => {
     const map = new Map<string, string>();
-    for (const a of areas) map.set(a.id, a.name);
+    for (const l of lists) map.set(l.id, l.name);
     return map;
-  }, [areas]);
-
-  const projectById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const pr of projects) map.set(pr.id, pr.name);
-    return map;
-  }, [projects]);
+  }, [lists]);
 
   const results = useMemo<SearchResult[]>(() => {
     const q = query.trim().toLowerCase();
@@ -118,14 +101,14 @@ export function QuickFindModal({ visible, onClose }: QuickFindModalProps) {
         color: sl.color,
         href: sl.href,
       }));
-      for (const a of areas.slice(0, 3)) {
+      for (const l of lists.slice(0, 3)) {
         quick.push({
-          key: `area-${a.id}`,
-          kind: 'area',
-          label: a.name,
-          icon: a.icon,
-          color: a.color,
-          href: { pathname: '/area/[id]', params: { id: a.id } },
+          key: `list-${l.id}`,
+          kind: 'list',
+          label: l.name,
+          icon: l.icon,
+          color: l.color,
+          href: { pathname: '/list/[id]', params: { id: l.id } },
         });
       }
       return quick;
@@ -141,39 +124,27 @@ export function QuickFindModal({ visible, onClose }: QuickFindModalProps) {
           label: sl.label,
           icon: sl.icon,
           isToday: sl.isToday,
+          isTomorrow: sl.isTomorrow,
+          isUpcoming: sl.isUpcoming,
           color: sl.color,
           href: sl.href,
         });
       }
     }
 
-    for (const a of areas) {
-      if (a.name.toLowerCase().includes(q)) {
-        out.push({
-          key: `area-${a.id}`,
-          kind: 'area',
-          label: a.name,
-          icon: a.icon,
-          color: a.color,
-          href: { pathname: '/area/[id]', params: { id: a.id } },
-        });
-      }
-    }
-
-    for (const pr of projects) {
-      if (pr.completed) continue;
+    for (const l of lists) {
       if (
-        pr.name.toLowerCase().includes(q) ||
-        pr.notes?.toLowerCase().includes(q)
+        l.name.toLowerCase().includes(q) ||
+        l.notes?.toLowerCase().includes(q)
       ) {
-        const prog = projectProgress(tasks, pr.id);
         out.push({
-          key: `project-${pr.id}`,
-          kind: 'project',
-          label: pr.name,
-          subtitle: pr.areaId ? areaById.get(pr.areaId) : undefined,
-          ratio: prog.ratio,
-          href: { pathname: '/project/[id]', params: { id: pr.id } },
+          key: `list-${l.id}`,
+          kind: 'list',
+          label: l.name,
+          subtitle: l.notes,
+          icon: l.icon,
+          color: l.color,
+          href: { pathname: '/list/[id]', params: { id: l.id } },
         });
       }
     }
@@ -190,11 +161,7 @@ export function QuickFindModal({ visible, onClose }: QuickFindModalProps) {
       );
       if (!inTitle && !inNotes && !inChecklist) continue;
 
-      const subtitle = t.projectId
-        ? projectById.get(t.projectId)
-        : t.areaId
-          ? areaById.get(t.areaId)
-          : undefined;
+      const subtitle = t.listId ? listById.get(t.listId) : undefined;
 
       const item: SearchResult = {
         key: `task-${t.id}`,
@@ -209,7 +176,7 @@ export function QuickFindModal({ visible, onClose }: QuickFindModalProps) {
     }
 
     return [...out, ...openMatches, ...doneMatches].slice(0, 20);
-  }, [query, smartLists, areas, projects, tasks, areaById, projectById]);
+  }, [query, smartLists, lists, tasks, listById]);
 
   const openResult = (item: SearchResult) => {
     void Haptics.selectionAsync();
@@ -238,7 +205,7 @@ export function QuickFindModal({ visible, onClose }: QuickFindModalProps) {
             {/* Search input row */}
             <View style={s.searchBarRow}>
               <View style={s.inputWrap}>
-                <Ionicons name="search" size={17} color={p.inkTertiary} />
+                <AppIcon name="magnifyingglass" size={16} color={p.inkTertiary} />
                 <TextInput
                   value={query}
                   onChangeText={setQuery}
@@ -258,7 +225,7 @@ export function QuickFindModal({ visible, onClose }: QuickFindModalProps) {
                     hitSlop={8}
                     accessibilityLabel="Clear search"
                   >
-                    <Ionicons name="close-circle" size={17} color={p.inkTertiary} />
+                    <AppIcon name="xmark.circle.fill" size={16} color={p.inkTertiary} />
                   </Pressable>
                 )}
               </View>
@@ -269,7 +236,7 @@ export function QuickFindModal({ visible, onClose }: QuickFindModalProps) {
                 accessibilityLabel="Close search"
                 style={({ pressed }) => [s.closeBtn, pressed && { opacity: 0.6 }]}
               >
-                <Ionicons name="close" size={18} color={p.inkSecondary} />
+                <AppIcon name="xmark" size={16} color={p.inkSecondary} weight="semibold" />
               </Pressable>
             </View>
 
@@ -299,25 +266,23 @@ export function QuickFindModal({ visible, onClose }: QuickFindModalProps) {
                     >
                       <View style={s.iconSlot}>
                         {item.kind === 'smart' ? (
-                          item.isToday ? (
-                            <TodayCalendarIcon size={20} color={item.color} />
-                          ) : item.isTomorrow ? (
-                            <TodayCalendarIcon
-                              size={20}
-                              color={item.color}
-                              day={new Date(Date.now() + 24 * 60 * 60 * 1000).getDate()}
-                            />
-                          ) : item.isUpcoming ? (
-                            <UpcomingCalendarIcon size={20} color={item.color} />
-                          ) : (
-                            <Ionicons name={item.icon} size={20} color={item.color} />
-                          )
-                        ) : item.kind === 'area' ? (
-                          <AreaIcon icon={item.icon} color={item.color} size={22} />
-                        ) : item.kind === 'project' ? (
-                          <ProjectRing progress={item.ratio} size={19} color={p.blue} />
+                          <AppIcon
+                            name={
+                              item.isToday
+                                ? (`${new Date().getDate()}.calendar` as IconName)
+                                : item.isTomorrow
+                                  ? (`${new Date(Date.now() + 24 * 60 * 60 * 1000).getDate()}.calendar` as IconName)
+                                  : item.isUpcoming
+                                    ? 'calendar'
+                                    : item.icon
+                            }
+                            size={19}
+                            color={item.color}
+                          />
+                        ) : item.kind === 'list' ? (
+                          <ListIcon icon={item.icon} color={item.color} size={22} />
                         ) : item.completed ? (
-                          <Ionicons name="checkmark-circle" size={19} color={p.inkTertiary} />
+                          <AppIcon name="checkmark.circle.fill" size={19} color={p.inkTertiary} />
                         ) : (
                           <View style={s.taskBox} />
                         )}

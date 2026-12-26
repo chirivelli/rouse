@@ -27,7 +27,7 @@ export default function AlarmsScreen() {
   return (
     <Screen onAdd={() => void startDraftTask()}>
       <TaskScrollView contentContainerStyle={styles.scroll}>
-        <ScreenHeader icon="alarm" iconColor={p.danger} title="Alarms" />
+        <ScreenHeader icon="alarm.fill" iconColor={p.amber} title="Alarms" />
         {items.length === 0 && !draftTask ? (
           <EmptyState
             title="No armed alarms"

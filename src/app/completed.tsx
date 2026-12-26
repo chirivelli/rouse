@@ -30,7 +30,7 @@ export default function CompletedScreen() {
       ? [
           {
             label: 'Clear Completed',
-            icon: 'trash-outline',
+            icon: 'trash',
             destructive: true,
             onPress: () => {
               Alert.alert('Clear Completed?', undefined, [
@@ -46,7 +46,7 @@ export default function CompletedScreen() {
     <Screen fab={false}>
       <TaskScrollView contentContainerStyle={s.scroll}>
         <ScreenHeader
-          icon="checkmark-circle"
+          icon="checkmark.circle.fill"
           iconColor={p.completed}
           title="Completed"
           moreMenu={completedMenu}
