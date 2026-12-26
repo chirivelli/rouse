@@ -189,7 +189,7 @@ export default function HomeScreen() {
 
   const [gridContainerW, setGridContainerW] = useState(0);
   const effectiveGridW = gridContainerW > 0 ? gridContainerW : screenW - (useNativeList ? 40 : 32);
-  const cardWidth = Math.floor((effectiveGridW - 12) / 2);
+  const cardWidth = Math.floor((effectiveGridW - 8) / 2);
 
   const counts = useMemo(
     () => computeHomeCounts(tasks, now, settings.defaultAllDayMinutes),
@@ -311,10 +311,33 @@ export default function HomeScreen() {
     });
   };
 
-  const unpinList = (list: ListItem) => {
+  const reorderVisibleTopGrid = (orderedVisibleKeys: string[]) => {
+    const visibleSet = new Set(orderedVisibleKeys);
+    const byKey = new Map(topGridEntries.map((e) => [e.key, e]));
+    let visCursor = 0;
+    const nextEntries: TopGridEntry[] = topGridEntries.map((entry) => {
+      if (!visibleSet.has(entry.key)) return entry;
+      const replacementKey = orderedVisibleKeys[visCursor++];
+      return byKey.get(replacementKey) ?? entry;
+    });
+
+    const nextOrder = nextEntries.map((e) => e.key);
+    const nextSmartLists = nextEntries
+      .filter((e): e is Extract<TopGridEntry, { kind: 'smart' }> => e.kind === 'smart')
+      .map((e) => e.config);
+
+    void updateSettings({
+      homeGridOrder: nextOrder,
+      smartLists: nextSmartLists,
+    });
+  };
+
+  const unpinList = (list: ListItem, toIndex?: number) => {
     void Haptics.selectionAsync();
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    void updateList(list.id, { pinned: false });
+    if (toIndex === undefined) {
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    }
+    void updateList(list.id, { pinned: false, unpinnedIndex: toIndex });
   };
 
   const reorderUnpinnedLists = (fromIndex: number, toIndex: number) => {
@@ -349,10 +372,21 @@ export default function HomeScreen() {
     void Share.share({ title: list.name, message: body });
   };
 
-  const togglePinList = (list: ListItem) => {
+  const togglePinList = (list: ListItem, toIndex?: number) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    void updateList(list.id, { pinned: !list.pinned });
+    if (toIndex === undefined) {
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    }
+    const nextPinned = !list.pinned;
+    if (nextPinned && toIndex !== undefined) {
+      const key = `list:${list.id}`;
+      const nextOrder = topGridEntries.map((e) => e.key).filter((k) => k !== key);
+      const clamped = Math.max(0, Math.min(nextOrder.length, toIndex));
+      nextOrder.splice(clamped, 0, key);
+      void updateList(list.id, { pinned: true, homeGridOrder: nextOrder });
+      return;
+    }
+    void updateList(list.id, { pinned: nextPinned });
   };
 
   const openNewListModal = () => {
@@ -423,7 +457,7 @@ export default function HomeScreen() {
           label: list.name,
           symbolName: resolveIconName(list.icon, DEFAULT_LIST_ICON),
           badgeColor: list.color || p.blue,
-          onUnpin: () => unpinList(list),
+          onUnpin: (toIndex) => unpinList(list, toIndex),
           onShowInfo: () => openEditListModal(list),
         };
       }),
@@ -603,11 +637,15 @@ export default function HomeScreen() {
                 <View style={s.smartCardTop}>
                   <View style={s.smartCardIconWrap}>
                     {isSmart ? (
-                      renderSmartIcon(entry.config.id, 25, '#FFFFFF')
+                      renderSmartIcon(
+                        entry.config.id,
+                        entry.config.id === 'completed' ? 26 : 28,
+                        '#FFFFFF'
+                      )
                     ) : (
                       <AppIcon
                         name={resolveIconName(entry.list.icon, DEFAULT_LIST_ICON)}
-                        size={24}
+                        size={27}
                         color="#FFFFFF"
                         weight="semibold"
                       />
@@ -665,16 +703,17 @@ export default function HomeScreen() {
 
             if (useGlass) {
               return (
-                <View key={entry.key} style={{ width: cardWidth, height: 92 }}>
+                <View key={entry.key} style={{ width: cardWidth, height: 81 }}>
                   <Link href={href} asChild>
                     <Link.Trigger>
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={`${label}, ${count} items`}
-                        style={{ width: cardWidth, height: 92, borderRadius: 22 }}
+                        style={{ width: cardWidth, height: 81, borderRadius: 16 }}
                       >
                         <GlassView
                           glassEffectStyle="regular"
+                          colorScheme={p.scheme}
                           tintColor={accentColor}
                           isInteractive
                           style={s.smartCardGlass}
@@ -690,7 +729,7 @@ export default function HomeScreen() {
             }
 
             return (
-              <View key={entry.key} style={{ width: cardWidth, height: 92 }}>
+              <View key={entry.key} style={{ width: cardWidth, height: 81 }}>
                 <Link href={href} asChild>
                   <Link.Trigger>
                     <Pressable
@@ -729,14 +768,15 @@ export default function HomeScreen() {
     <Screen
       fab={!editing}
       useNativeHeader
-      backgroundColor={p.scheme === 'light' ? '#F2F2F7' : p.canvas}
+      hideGrain
+      backgroundColor={p.scheme === 'dark' ? '#000000' : '#F2F2F7'}
       onAdd={() => {
         void startDraftTask();
         router.push('/inbox');
       }}
       leftTarget={{
-        icon: 'list.bullet',
-        label: 'New\nList',
+        icon: 'note.text.badge.plus',
+        label: 'New List',
         onDrop: openNewListModal,
       }}
       onListDrop={() => {
@@ -747,7 +787,7 @@ export default function HomeScreen() {
       {editing ? (
         <Stack.Toolbar placement="right">
           <Stack.Toolbar.Button
-            icon="text.badge.plus"
+            icon="note.text.badge.plus"
             accessibilityLabel="New List"
             onPress={openNewListModal}
           />
@@ -761,11 +801,6 @@ export default function HomeScreen() {
         </Stack.Toolbar>
       ) : (
         <Stack.Toolbar placement="right">
-          <Stack.Toolbar.Button
-            icon="text.badge.plus"
-            accessibilityLabel="New List"
-            onPress={openNewListModal}
-          />
           <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="More options">
             <Stack.Toolbar.MenuAction icon="pencil" onPress={toggleEditMode}>
               Edit Lists
@@ -803,6 +838,7 @@ export default function HomeScreen() {
           topCards={nativeTopCards}
           editTopItems={nativeEditTopItems}
           onReorderTop={reorderTopGrid}
+          onReorderTopVisible={reorderVisibleTopGrid}
           lists={unpinnedLists}
           totalListCount={lists.length}
           listCounts={counts.byList}
@@ -1005,7 +1041,7 @@ function HomeListRow({
             })}
           >
             <View style={s.listRow}>
-              <ListIcon icon={list.icon} color={list.color} size={32} />
+              <ListIcon icon={list.icon} color={list.color} size={33} />
               <Text style={s.listRowLabel} numberOfLines={1}>
                 {list.name}
               </Text>
@@ -1285,17 +1321,17 @@ function makeStyles(p: Palette) {
     smartGrid: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      gap: 12,
+      gap: 8,
       paddingHorizontal: 16,
-      marginTop: 10,
+      marginTop: 14,
     },
     smartGridFlush: {
       paddingHorizontal: 0,
       marginTop: 0,
     },
     smartCardOuter: {
-      height: 92,
-      borderRadius: 22,
+      height: 81,
+      borderRadius: 16,
       overflow: 'hidden',
       boxShadow: isLight
         ? '0 4px 14px rgba(17, 27, 45, 0.10)'
@@ -1303,19 +1339,19 @@ function makeStyles(p: Palette) {
     },
     smartCardSurface: {
       flex: 1,
-      borderRadius: 22,
+      borderRadius: 16,
       overflow: 'hidden',
     },
     smartCardGlass: {
       flex: 1,
-      borderRadius: 22,
+      borderRadius: 16,
     },
     smartCardInner: {
       flex: 1,
       justifyContent: 'space-between',
-      paddingHorizontal: 15,
-      paddingTop: 12,
-      paddingBottom: 12,
+      paddingHorizontal: 13,
+      paddingTop: 11,
+      paddingBottom: 10,
     },
     smartCardTop: {
       flexDirection: 'row',
@@ -1323,20 +1359,20 @@ function makeStyles(p: Palette) {
       justifyContent: 'space-between',
     },
     smartCardIconWrap: {
-      width: 28,
-      height: 28,
+      width: 30,
+      height: 30,
       alignItems: 'center',
       justifyContent: 'center',
     },
     smartCardCount: {
-      fontSize: 28,
-      lineHeight: 32,
+      fontSize: 29,
+      lineHeight: 33,
       fontWeight: '700',
       color: '#FFFFFF',
       fontVariant: ['tabular-nums'],
     },
     smartCardLabel: {
-      fontSize: 16,
+      fontSize: 17,
       fontWeight: '600',
       color: 'rgba(255, 255, 255, 0.94)',
       letterSpacing: -0.1,
@@ -1349,15 +1385,15 @@ function makeStyles(p: Palette) {
       letterSpacing: -0.3,
       color: p.ink,
       marginHorizontal: 22,
-      marginTop: 24,
-      marginBottom: 10,
+      marginTop: 32,
+      marginBottom: 11,
     },
 
     // Inset Grouped Card (iOS Reminders style)
     groupedCard: {
       marginHorizontal: 16,
       backgroundColor: p.card,
-      borderRadius: 24,
+      borderRadius: 20,
       overflow: 'hidden',
       ...(isLight
         ? { boxShadow: '0 1px 3px rgba(17, 27, 45, 0.04)' }
@@ -1369,15 +1405,15 @@ function makeStyles(p: Palette) {
     rowInsetDivider: {
       height: StyleSheet.hairlineWidth,
       backgroundColor: p.hairline,
-      marginLeft: 62,
-      marginRight: 16,
+      marginLeft: 68,
+      marginRight: 20,
     },
     listRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: 16,
-      minHeight: 56,
-      gap: 14,
+      paddingHorizontal: 20,
+      minHeight: 62,
+      gap: 16,
     },
     listRowLabel: {
       flex: 1,
@@ -1388,11 +1424,11 @@ function makeStyles(p: Palette) {
     listRowRight: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
+      gap: 10,
     },
     listRowCount: {
       fontSize: 17,
-      color: p.inkTertiary,
+      color: isLight ? '#8E8E93' : p.inkSecondary,
       fontVariant: ['tabular-nums'],
     },
     chevron: {

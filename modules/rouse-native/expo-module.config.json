@@ -1,6 +1,6 @@
 {
   "platforms": ["apple"],
   "apple": {
-    "modules": ["RouseAlarmKitModule"]
+    "modules": ["RouseAlarmKitModule", "RouseHomeListModule"]
   }
 }

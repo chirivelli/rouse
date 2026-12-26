@@ -1,14 +1,21 @@
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import React, { useCallback, useMemo, useRef } from 'react';
-import { Platform } from 'react-native';
+import { Platform, View } from 'react-native';
 
+import {
+  getRouseHomeListNativeView,
+  isRouseHomeListAvailable,
+} from '../../modules/rouse-native';
 import { usePalette } from '../theme/theme';
 import type { ListItem } from '../types/task';
 import { type IconName, resolveIconName } from './AppIcon';
 import { DEFAULT_LIST_ICON } from './ListIcon';
 
 export function isExpoUIAvailable(): boolean {
-  return Platform.OS === 'ios' && Boolean(requireOptionalNativeModule('ExpoUI'));
+  return (
+    isRouseHomeListAvailable() ||
+    (Platform.OS === 'ios' && Boolean(requireOptionalNativeModule('ExpoUI')))
+  );
 }
 
 export interface NativeTopGridCard {
@@ -35,7 +42,7 @@ export interface NativeEditTopItem {
   badgeColor: string;
   enabled?: boolean;
   onToggle?: () => void;
-  onUnpin?: () => void;
+  onUnpin?: (toIndex?: number) => void;
   onShowInfo?: () => void;
 }
 
@@ -47,13 +54,14 @@ interface NativeHomeListProps {
   /** Native SwiftUI Edit Mode top section items (Smart Lists + Pinned Lists) */
   editTopItems: NativeEditTopItem[];
   onReorderTop: (fromIndex: number, toIndex: number) => void;
+  onReorderTopVisible?: (orderedKeys: string[]) => void;
   lists: ListItem[];
   totalListCount: number;
   listCounts: Map<string, number>;
   editing: boolean;
   onOpenList: (list: ListItem) => void;
   onNewList: () => void;
-  onPin: (list: ListItem) => void;
+  onPin: (list: ListItem, toIndex?: number) => void;
   onShowInfo: (list: ListItem) => void;
   onShare: (list: ListItem) => void;
   onDelete: (list: ListItem) => void;
@@ -67,7 +75,187 @@ interface NativeHomeListProps {
  * - `My Lists` uses native SwiftUI `List.ForEach` with `ContextMenu`, `onMove` drag-to-reorder,
  *   and native iOS Edit Mode.
  */
-export function NativeHomeList({
+export function NativeHomeList(props: NativeHomeListProps) {
+  const UIKitHomeList = getRouseHomeListNativeView();
+  if (UIKitHomeList) {
+    return <UIKitNativeHomeList {...props} Component={UIKitHomeList} />;
+  }
+  return <SwiftUINativeHomeList {...props} />;
+}
+
+function UIKitNativeHomeList({
+  Component: UIKitHomeList,
+  alarmTrayContent,
+  topCards,
+  editTopItems,
+  onReorderTop,
+  onReorderTopVisible,
+  lists,
+  totalListCount,
+  listCounts,
+  editing,
+  onOpenList,
+  onNewList,
+  onPin,
+  onShowInfo,
+  onShare,
+  onDelete,
+  onReorder,
+}: NativeHomeListProps & {
+  Component: NonNullable<ReturnType<typeof getRouseHomeListNativeView>>;
+}) {
+  const p = usePalette();
+
+  const topCardByKey = useMemo(() => {
+    const map = new Map<string, NativeTopGridCard>();
+    for (const c of topCards) map.set(c.key, c);
+    return map;
+  }, [topCards]);
+
+  const editTopByKey = useMemo(() => {
+    const map = new Map<string, NativeEditTopItem>();
+    for (const item of editTopItems) map.set(item.key, item);
+    return map;
+  }, [editTopItems]);
+
+  const listById = useMemo(() => {
+    const map = new Map<string, ListItem>();
+    for (const l of lists) map.set(l.id, l);
+    return map;
+  }, [lists]);
+
+  const uikitTopCards = useMemo(
+    () =>
+      topCards.map((c) => ({
+        key: c.key,
+        kind: c.kind,
+        label: c.label,
+        count: c.count,
+        symbolName: c.symbolName,
+        gradientStart: c.gradientColors[0],
+        gradientEnd: c.gradientColors[1],
+      })),
+    [topCards]
+  );
+
+  const uikitEditTopItems = useMemo(
+    () =>
+      editTopItems.map((item) => ({
+        key: item.key,
+        kind: item.kind,
+        label: item.label,
+        symbolName: item.symbolName,
+        badgeColor: item.badgeColor,
+        enabled: item.enabled ?? true,
+      })),
+    [editTopItems]
+  );
+
+  const uikitLists = useMemo(
+    () =>
+      lists.map((l) => ({
+        id: l.id,
+        name: l.name,
+        symbolName: resolveIconName(l.icon, DEFAULT_LIST_ICON),
+        color: l.color ?? p.blue,
+        count: listCounts.get(l.id) ?? 0,
+      })),
+    [lists, listCounts, p.blue]
+  );
+
+  return (
+    <View style={{ flex: 1 }}>
+      {alarmTrayContent ? (
+        <View style={{ paddingHorizontal: 16, paddingTop: 6 }}>
+          {alarmTrayContent}
+        </View>
+      ) : null}
+      <UIKitHomeList
+        style={{ flex: 1 }}
+        topCards={uikitTopCards}
+        editTopItems={uikitEditTopItems}
+        lists={uikitLists}
+        totalListCount={totalListCount}
+        editing={editing}
+        colorScheme={p.scheme}
+        inkHex={p.ink}
+        inkSecondaryHex={p.inkSecondary}
+        blueHex={p.blue}
+        blueSoftHex={p.blueSoft}
+        dangerHex={p.danger}
+        checkboxHex={p.checkbox}
+        onPressTopCard={({ nativeEvent }) => {
+          topCardByKey.get(nativeEvent.key)?.onPress();
+        }}
+        onHideTopCard={({ nativeEvent }) => {
+          topCardByKey.get(nativeEvent.key)?.onHide?.();
+        }}
+        onUnpinTopCard={({ nativeEvent }) => {
+          if (editing || nativeEvent.toIndex !== undefined) {
+            editTopByKey.get(nativeEvent.key)?.onUnpin?.(nativeEvent.toIndex);
+            return;
+          }
+          const card = topCardByKey.get(nativeEvent.key);
+          if (card?.onUnpin) {
+            card.onUnpin();
+          } else {
+            editTopByKey.get(nativeEvent.key)?.onUnpin?.();
+          }
+        }}
+        onShowInfoTopCard={({ nativeEvent }) => {
+          const card = topCardByKey.get(nativeEvent.key);
+          if (card?.onShowInfo) {
+            card.onShowInfo();
+          } else {
+            editTopByKey.get(nativeEvent.key)?.onShowInfo?.();
+          }
+        }}
+        onShareTopCard={({ nativeEvent }) => {
+          topCardByKey.get(nativeEvent.key)?.onShare?.();
+        }}
+        onDeleteTopCard={({ nativeEvent }) => {
+          topCardByKey.get(nativeEvent.key)?.onDelete?.();
+        }}
+        onToggleEditTopItem={({ nativeEvent }) => {
+          editTopByKey.get(nativeEvent.key)?.onToggle?.();
+        }}
+        onReorderTop={({ nativeEvent }) => {
+          if (!nativeEvent.editing && nativeEvent.orderedKeys && onReorderTopVisible) {
+            onReorderTopVisible(nativeEvent.orderedKeys);
+          } else {
+            onReorderTop(nativeEvent.fromIndex, nativeEvent.toIndex);
+          }
+        }}
+        onOpenList={({ nativeEvent }) => {
+          const target = listById.get(nativeEvent.id);
+          if (target) onOpenList(target);
+        }}
+        onNewList={() => onNewList()}
+        onPinList={({ nativeEvent }) => {
+          const target = listById.get(nativeEvent.id);
+          if (target) onPin(target, nativeEvent.toIndex);
+        }}
+        onShowInfoList={({ nativeEvent }) => {
+          const target = listById.get(nativeEvent.id);
+          if (target) onShowInfo(target);
+        }}
+        onShareList={({ nativeEvent }) => {
+          const target = listById.get(nativeEvent.id);
+          if (target) onShare(target);
+        }}
+        onDeleteList={({ nativeEvent }) => {
+          const target = listById.get(nativeEvent.id);
+          if (target) onDelete(target);
+        }}
+        onReorderLists={({ nativeEvent }) => {
+          onReorder(nativeEvent.fromIndex, nativeEvent.toIndex);
+        }}
+      />
+    </View>
+  );
+}
+
+function SwiftUINativeHomeList({
   alarmTrayContent,
   topCards,
   editTopItems,
@@ -88,7 +276,6 @@ export function NativeHomeList({
   const {
     Button,
     ContextMenu,
-    Group,
     Host,
     HStack,
     Image,
@@ -109,9 +296,7 @@ export function NativeHomeList({
     foregroundStyle,
     frame,
     headerProminence,
-    listRowBackground,
     listRowInsets,
-    listRowSeparator,
     listSectionMargins,
     listSectionSpacing,
     listStyle,
@@ -225,7 +410,7 @@ export function NativeHomeList({
           modifiers={[
             buttonStyle('plain'),
             frame({ maxWidth: Infinity }),
-            contentShape(shapes.roundedRectangle({ cornerRadius: 20 }), [
+            contentShape(shapes.roundedRectangle({ cornerRadius: 16 }), [
               'interaction',
               'contextMenuPreview',
             ]),
@@ -234,8 +419,8 @@ export function NativeHomeList({
           <VStack
             alignment="leading"
             modifiers={[
-              padding({ horizontal: 14, top: 11, bottom: 11 }),
-              frame({ height: 84 }),
+              padding({ horizontal: 13, top: 11, bottom: 10 }),
+              frame({ height: 81 }),
               frame({ maxWidth: Infinity }),
               background(
                 {
@@ -244,9 +429,9 @@ export function NativeHomeList({
                   startPoint: { x: 0.12, y: 0.0 },
                   endPoint: { x: 0.88, y: 1.0 },
                 },
-                shapes.roundedRectangle({ cornerRadius: 20 })
+                shapes.roundedRectangle({ cornerRadius: 16 })
               ),
-              clipShape('roundedRectangle', 20),
+              clipShape('roundedRectangle', 16),
             ]}
           >
             <HStack>
@@ -255,15 +440,15 @@ export function NativeHomeList({
                 color="#FFFFFF"
                 modifiers={[
                   font({
-                    size: 25,
-                    weight: card.symbolName === 'checkmark' ? 'bold' : 'semibold',
+                    size: card.symbolName === 'checkmark' ? 26 : 28,
+                    weight: 'semibold',
                   }),
                 ]}
               />
               <Spacer />
               <Text
                 modifiers={[
-                  font({ size: 28, weight: 'bold', design: 'rounded' }),
+                  font({ size: 29, weight: 'bold', design: 'rounded' }),
                   foregroundStyle({ type: 'color', color: '#FFFFFF' }),
                 ]}
               >
@@ -273,7 +458,7 @@ export function NativeHomeList({
             <Spacer />
             <Text
               modifiers={[
-                font({ size: 16, weight: 'semibold' }),
+                font({ size: 17, weight: 'semibold' }),
                 foregroundStyle({ type: 'color', color: '#FFFFFF' }),
               ]}
             >
@@ -296,7 +481,7 @@ export function NativeHomeList({
           }}
           modifiers={[buttonStyle('plain'), contentShape(shapes.rectangle())]}
         >
-          <HStack spacing={14} modifiers={[padding({ vertical: 2 })]}>
+          <HStack spacing={16}>
             {isSmart ? (
               <Image
                 systemName={item.enabled ? 'checkmark.circle.fill' : 'circle'}
@@ -316,10 +501,10 @@ export function NativeHomeList({
               color="#FFFFFF"
               modifiers={[
                 font({
-                  size: 15,
+                  size: 17,
                   weight: item.symbolName === 'checkmark' ? 'bold' : 'semibold',
                 }),
-                frame({ width: 30, height: 30 }),
+                frame({ width: 33, height: 33 }),
                 background(item.badgeColor),
                 clipShape('circle'),
               ]}
@@ -353,9 +538,8 @@ export function NativeHomeList({
       const count = listCounts.get(list.id) ?? 0;
       const rowContent = (
         <HStack
-          spacing={14}
+          spacing={16}
           modifiers={[
-            padding({ vertical: 2 }),
             contentShape(shapes.rectangle()),
             onTapGesture(() =>
               editing
@@ -366,10 +550,10 @@ export function NativeHomeList({
         >
           <Image
             systemName={resolveIconName(list.icon, DEFAULT_LIST_ICON)}
-            size={15}
             color="#FFFFFF"
             modifiers={[
-              frame({ width: 30, height: 30 }),
+              font({ size: 17, weight: 'semibold' }),
+              frame({ width: 33, height: 33 }),
               background(list.color ?? p.blue),
               clipShape('circle'),
             ]}
@@ -391,21 +575,24 @@ export function NativeHomeList({
               onPress={() => callbacksRef.current.onShowInfo(list)}
             />
           ) : (
-            <>
+            <HStack spacing={10}>
               <Text
                 modifiers={[
-                  font({ size: 17 }),
-                  foregroundStyle({ type: 'color', color: p.inkTertiary }),
+                  font({ size: 17, weight: 'regular' }),
+                  foregroundStyle({
+                    type: 'color',
+                    color: p.scheme === 'light' ? '#8E8E93' : p.inkSecondary,
+                  }),
                 ]}
               >
                 {String(count)}
               </Text>
               <Image
                 systemName="chevron.right"
-                size={13}
-                color={p.inkTertiary}
+                color={p.scheme === 'light' ? '#C4C4C6' : p.inkTertiary}
+                modifiers={[font({ size: 14, weight: 'semibold' })]}
               />
-            </>
+            </HStack>
           )}
         </HStack>
       );
@@ -443,13 +630,13 @@ export function NativeHomeList({
         </ContextMenu>
       );
     },
-    [editing, listCounts, p.blue, p.ink, p.inkTertiary, shapes]
+    [editing, listCounts, p.blue, p.ink, p.inkSecondary, p.inkTertiary, p.scheme, shapes]
   );
 
   const listModifiers = useMemo(
     () => [
       listStyle('insetGrouped'),
-      listSectionSpacing(15),
+      listSectionSpacing(editing ? 18 : 12),
       scrollContentBackground('hidden'),
       scrollIndicators('hidden'),
       headerProminence('increased'),
@@ -461,8 +648,10 @@ export function NativeHomeList({
   return (
     <Host style={{ flex: 1 }} colorScheme={p.scheme}>
       <List modifiers={listModifiers}>
-        <Section modifiers={[listSectionMargins({ edges: 'top', length: 0 })]}>
-          {editing ? (
+        {editing ? (
+          <Section
+            modifiers={[listSectionMargins({ edges: 'top', length: 6 })]}
+          >
             <List.ForEach
               data={editTopItems}
               keyExtractor={(item) => item.key}
@@ -471,29 +660,35 @@ export function NativeHomeList({
             >
               {renderEditTopRow}
             </List.ForEach>
-          ) : (
-            <Group
-              modifiers={[
-                listRowInsets({ top: 0, leading: 0, bottom: 0, trailing: 0 }),
-                listRowBackground('clear'),
-                listRowSeparator('hidden'),
-              ]}
-            >
-              <VStack spacing={12}>
+          </Section>
+        ) : (
+          <Section
+            modifiers={[
+              listSectionMargins({ edges: 'horizontal', length: 0 }),
+              listSectionMargins({ edges: 'top', length: 0 }),
+            ]}
+            header={
+              <VStack
+                spacing={8}
+                modifiers={[
+                  padding({ horizontal: 16, top: 6, bottom: 6 }),
+                  listRowInsets({ top: 0, leading: 0, bottom: 0, trailing: 0 }),
+                ]}
+              >
                 {alarmTrayContent ? (
                   <RNHostView matchContents={{ vertical: true }}>
                     {alarmTrayContent}
                   </RNHostView>
                 ) : null}
                 {cardRows.map(([left, right]) => (
-                  <HStack key={left.key} spacing={12}>
+                  <HStack key={left.key} spacing={8}>
                     {renderTopCard(left)}
                     {right ? (
                       renderTopCard(right)
                     ) : (
                       <VStack
                         modifiers={[
-                          frame({ height: 84 }),
+                          frame({ height: 81 }),
                           frame({ maxWidth: Infinity }),
                         ]}
                       >
@@ -503,9 +698,11 @@ export function NativeHomeList({
                   </HStack>
                 ))}
               </VStack>
-            </Group>
-          )}
-        </Section>
+            }
+          >
+            {null}
+          </Section>
+        )}
 
         <Section
           header={
@@ -534,13 +731,13 @@ export function NativeHomeList({
               onPress={onNewList}
               modifiers={[buttonStyle('plain')]}
             >
-              <HStack spacing={14} modifiers={[padding({ vertical: 2 })]}>
+              <HStack spacing={16}>
                 <Image
                   systemName="plus"
-                  size={15}
                   color={p.blue}
                   modifiers={[
-                    frame({ width: 30, height: 30 }),
+                    font({ size: 17, weight: 'semibold' }),
+                    frame({ width: 33, height: 33 }),
                     background(p.blueSoft),
                     clipShape('circle'),
                   ]}
@@ -564,8 +761,8 @@ export function NativeHomeList({
                 {!editing ? (
                   <Image
                     systemName="chevron.right"
-                    size={13}
-                    color={p.inkTertiary}
+                    color={p.scheme === 'light' ? '#C4C4C6' : p.inkTertiary}
+                    modifiers={[font({ size: 14, weight: 'semibold' })]}
                   />
                 ) : null}
               </HStack>

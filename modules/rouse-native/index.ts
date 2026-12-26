@@ -1,4 +1,7 @@
+import { requireNativeView } from 'expo';
 import { requireOptionalNativeModule } from 'expo-modules-core';
+import type { ComponentType } from 'react';
+import { Platform, type StyleProp, type ViewStyle } from 'react-native';
 
 import type {
   AlarmKitAuthStatus,
@@ -163,5 +166,94 @@ export const RouseAlarmKit = {
     }
   },
 };
+
+export interface RouseHomeTopCardProp {
+  key: string;
+  kind: 'smart' | 'list';
+  label: string;
+  count: number;
+  symbolName: string;
+  gradientStart: string;
+  gradientEnd: string;
+}
+
+export interface RouseHomeEditTopProp {
+  key: string;
+  kind: 'smart' | 'list';
+  label: string;
+  symbolName: string;
+  badgeColor: string;
+  enabled: boolean;
+}
+
+export interface RouseHomeListRowProp {
+  id: string;
+  name: string;
+  symbolName: string;
+  color: string;
+  count: number;
+}
+
+export interface RouseHomeListNativeProps {
+  style?: StyleProp<ViewStyle>;
+  topCards: RouseHomeTopCardProp[];
+  editTopItems: RouseHomeEditTopProp[];
+  lists: RouseHomeListRowProp[];
+  totalListCount: number;
+  editing: boolean;
+  colorScheme: 'light' | 'dark';
+  inkHex: string;
+  inkSecondaryHex: string;
+  blueHex: string;
+  blueSoftHex: string;
+  dangerHex: string;
+  checkboxHex: string;
+  onPressTopCard?: (e: { nativeEvent: { key: string } }) => void;
+  onHideTopCard?: (e: { nativeEvent: { key: string } }) => void;
+  onUnpinTopCard?: (e: { nativeEvent: { key: string; toIndex?: number } }) => void;
+  onShowInfoTopCard?: (e: { nativeEvent: { key: string } }) => void;
+  onShareTopCard?: (e: { nativeEvent: { key: string } }) => void;
+  onDeleteTopCard?: (e: { nativeEvent: { key: string } }) => void;
+  onToggleEditTopItem?: (e: { nativeEvent: { key: string } }) => void;
+  onReorderTop?: (e: {
+    nativeEvent: {
+      fromIndex: number;
+      toIndex: number;
+      editing: boolean;
+      orderedKeys?: string[];
+    };
+  }) => void;
+  onOpenList?: (e: { nativeEvent: { id: string } }) => void;
+  onNewList?: (e: { nativeEvent: Record<string, never> }) => void;
+  onPinList?: (e: { nativeEvent: { id: string; toIndex?: number } }) => void;
+  onShowInfoList?: (e: { nativeEvent: { id: string } }) => void;
+  onShareList?: (e: { nativeEvent: { id: string } }) => void;
+  onDeleteList?: (e: { nativeEvent: { id: string } }) => void;
+  onReorderLists?: (e: {
+    nativeEvent: { fromIndex: number; toIndex: number };
+  }) => void;
+}
+
+let cachedHomeListView: ComponentType<RouseHomeListNativeProps> | null | undefined;
+
+export function isRouseHomeListAvailable(): boolean {
+  return Platform.OS === 'ios' && Boolean(requireOptionalNativeModule('RouseHomeList'));
+}
+
+export function getRouseHomeListNativeView(): ComponentType<RouseHomeListNativeProps> | null {
+  if (cachedHomeListView !== undefined) {
+    return cachedHomeListView ?? null;
+  }
+  if (!isRouseHomeListAvailable()) {
+    cachedHomeListView = null;
+    return null;
+  }
+  try {
+    cachedHomeListView = requireNativeView<RouseHomeListNativeProps>('RouseHomeList');
+  } catch {
+    cachedHomeListView = null;
+  }
+  return cachedHomeListView ?? null;
+}
 
 export default RouseAlarmKit;

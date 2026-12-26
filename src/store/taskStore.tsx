@@ -32,8 +32,8 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_SMART_LISTS,
   INITIAL_TASK_SNOOZE_MINUTES,
-  type ListHeading,
   type ListItem,
+  type RepeatRule,
   type SmartListConfig,
   type TaskItem,
 } from '../types/task';
@@ -53,7 +53,6 @@ interface AddTaskInput {
   notes?: string;
   checklist?: ChecklistItem[];
   listId?: string;
-  headingId?: string;
   dueAt?: number;
   hasTime?: boolean;
   alertMode?: AlertMode;
@@ -66,9 +65,10 @@ interface UpdateTaskPatch {
   notes?: string;
   checklist?: ChecklistItem[];
   listId?: string | undefined;
-  headingId?: string | undefined;
   dueAt?: number | undefined;
   hasTime?: boolean | undefined;
+  repeat?: RepeatRule | undefined;
+  flagged?: boolean;
   alertMode?: AlertMode;
   snoozeMinutes?: number;
   snoozedUntil?: number | undefined;
@@ -86,7 +86,6 @@ interface TaskContextValue {
   startDraftTask: (defaults?: {
     title?: string;
     listId?: string;
-    headingId?: string;
     dueAt?: number;
     hasTime?: boolean;
     insertBeforeTaskId?: string;
@@ -98,8 +97,6 @@ interface TaskContextValue {
   moveTask: (
     id: string,
     options: {
-      headingId?: string | undefined;
-      hasHeadingChange?: boolean;
       insertBeforeTaskId?: string;
       insertAfterTaskId?: string;
     }
@@ -116,15 +113,20 @@ interface TaskContextValue {
   ) => Promise<ListItem>;
   updateList: (
     id: string,
-    patch: string | { name?: string; notes?: string; icon?: string; color?: string; pinned?: boolean }
+    patch:
+      | string
+      | {
+          name?: string;
+          notes?: string;
+          icon?: string;
+          color?: string;
+          pinned?: boolean;
+          unpinnedIndex?: number;
+          homeGridOrder?: string[];
+        }
   ) => Promise<void>;
   deleteList: (id: string) => Promise<void>;
   reorderLists: (fromIndex: number, toIndex: number) => Promise<void>;
-  addListHeading: (listId: string, title: string) => Promise<ListHeading | undefined>;
-  renameListHeading: (listId: string, headingId: string, title: string) => Promise<void>;
-  moveListHeading: (listId: string, headingId: string, direction: -1 | 1) => Promise<void>;
-  reorderListHeading: (listId: string, fromIndex: number, toIndex: number) => Promise<void>;
-  deleteListHeading: (listId: string, headingId: string) => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   refreshPermissions: () => Promise<void>;
   enableAlarmKit: () => Promise<void>;
@@ -321,7 +323,6 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     async (defaults?: {
       title?: string;
       listId?: string;
-      headingId?: string;
       dueAt?: number;
       hasTime?: boolean;
       insertBeforeTaskId?: string;
@@ -360,7 +361,6 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         completed: false,
         createdAt,
         listId: defaults?.listId,
-        headingId: defaults?.listId ? defaults?.headingId : undefined,
         dueAt: defaults?.dueAt,
         hasTime: defaults?.dueAt ? (isDateOnly ? false : true) : undefined,
         alertMode: defaults?.dueAt
@@ -408,7 +408,6 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         completed: false,
         createdAt: Date.now(),
         listId: input.listId,
-        headingId: input.listId ? input.headingId : undefined,
         dueAt: input.dueAt,
         hasTime: input.dueAt ? (isDateOnly ? false : true) : undefined,
         alertMode,
@@ -442,20 +441,21 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       if (!existing) return;
 
       const nextListId = 'listId' in patch ? patch.listId : existing.listId;
-      const listChanged = 'listId' in patch && patch.listId !== existing.listId;
-      const nextHeadingId = listChanged
-        ? patch.headingId
-        : 'headingId' in patch
-          ? patch.headingId
-          : existing.headingId;
 
       const updatedDraft: TaskItem = {
         ...existing,
         ...patch,
         listId: nextListId,
-        headingId: nextListId ? nextHeadingId : undefined,
         title: patch.title !== undefined ? patch.title.trim() : existing.title,
       };
+
+      // Keep alertMode synced with dueAt: due tasks always notify unless marked Urgent/alarm;
+      // tasks without a due date have no alert.
+      if (!updatedDraft.dueAt) {
+        updatedDraft.alertMode = 'none';
+      } else if (updatedDraft.alertMode === 'none') {
+        updatedDraft.alertMode = 'notification';
+      }
 
       // Clear snooze if dueAt was manually changed or alert disabled
       if ('dueAt' in patch && patch.dueAt !== existing.dueAt) {
@@ -495,8 +495,6 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     async (
       id: string,
       options: {
-        headingId?: string | undefined;
-        hasHeadingChange?: boolean;
         insertBeforeTaskId?: string;
         insertAfterTaskId?: string;
       }
@@ -504,13 +502,6 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       const current = tasksRef.current;
       const existing = current.find((t) => t.id === id);
       if (!existing) return;
-
-      const updated: TaskItem = options.hasHeadingChange
-        ? {
-            ...existing,
-            headingId: existing.listId ? options.headingId : undefined,
-          }
-        : existing;
 
       const rest = current.filter((t) => t.id !== id);
       let insertIndex = rest.length;
@@ -524,7 +515,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       }
 
       const nextList = [...rest];
-      nextList.splice(insertIndex, 0, updated);
+      nextList.splice(insertIndex, 0, existing);
       await persistTasks(nextList);
     },
     [persistTasks]
@@ -574,10 +565,10 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
 
       const nextMode: AlertMode =
         existing.alertMode === 'alarm'
-          ? 'notification'
-          : existing.alertMode === 'notification'
-            ? 'none'
-            : 'alarm';
+          ? existing.dueAt
+            ? 'notification'
+            : 'none'
+          : 'alarm';
 
       await updateTask(id, { alertMode: nextMode });
       triggerHaptic('light');
@@ -725,32 +716,67 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   const updateList = useCallback(
     async (
       id: string,
-      patch: string | { name?: string; notes?: string; icon?: string; color?: string; pinned?: boolean }
+      patch:
+        | string
+        | {
+            name?: string;
+            notes?: string;
+            icon?: string;
+            color?: string;
+            pinned?: boolean;
+            unpinnedIndex?: number;
+            homeGridOrder?: string[];
+          }
     ) => {
       const data = typeof patch === 'string' ? { name: patch } : patch;
-      const next = listsRef.current.map((l) =>
+      const { unpinnedIndex, homeGridOrder, ...listPatch } = data;
+      let next = listsRef.current.map((l) =>
         l.id === id
           ? {
               ...l,
-              ...data,
-              name: data.name !== undefined ? data.name.trim() : l.name,
+              ...listPatch,
+              name: listPatch.name !== undefined ? listPatch.name.trim() : l.name,
             }
           : l
       );
+
+      if (listPatch.pinned === false && unpinnedIndex !== undefined) {
+        const moved = next.find((l) => l.id === id);
+        if (moved) {
+          const without = next.filter((l) => l.id !== id);
+          const unpinnedOthers = without.filter((l) => !l.pinned);
+          const clamped = Math.max(0, Math.min(unpinnedOthers.length, unpinnedIndex));
+          if (clamped >= unpinnedOthers.length) {
+            next = [...without, moved];
+          } else {
+            const anchorId = unpinnedOthers[clamped].id;
+            const insertAt = without.findIndex((l) => l.id === anchorId);
+            next = [...without];
+            next.splice(insertAt === -1 ? next.length : insertAt, 0, moved);
+          }
+        }
+      }
+
+      listsRef.current = next;
       await persistLists(next);
 
-      if (data.pinned !== undefined) {
-        await syncHomeGridListPin(id, Boolean(data.pinned));
+      if (homeGridOrder !== undefined) {
+        await persistSettings({
+          ...settingsRef.current,
+          homeGridOrder,
+        });
+      } else if (listPatch.pinned !== undefined) {
+        await syncHomeGridListPin(id, Boolean(listPatch.pinned));
       }
     },
-    [persistLists, syncHomeGridListPin]
+    [persistLists, persistSettings, syncHomeGridListPin]
   );
 
   const deleteList = useCallback(
     async (id: string) => {
       const nextLists = listsRef.current.filter((l) => l.id !== id);
       const nextTasks = tasksRef.current.map((t) =>
-        t.listId === id ? { ...t, listId: undefined, headingId: undefined } : t
+        t.listId === id ? { ...t, listId: undefined } : t
       );
       await Promise.all([
         persistLists(nextLists),
@@ -781,110 +807,6 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       triggerHaptic('light');
     },
     [persistLists, triggerHaptic]
-  );
-
-  const addListHeading = useCallback(
-    async (listId: string, title: string): Promise<ListHeading | undefined> => {
-      const trimmed = title.trim();
-      if (!trimmed) return undefined;
-      const heading: ListHeading = {
-        id: generateUuid(),
-        title: trimmed,
-      };
-      const nextLists = listsRef.current.map((l) =>
-        l.id === listId
-          ? { ...l, headings: [...(l.headings ?? []), heading] }
-          : l
-      );
-      await persistLists(nextLists);
-      triggerHaptic('light');
-      return heading;
-    },
-    [persistLists, triggerHaptic]
-  );
-
-  const renameListHeading = useCallback(
-    async (listId: string, headingId: string, title: string) => {
-      const trimmed = title.trim();
-      if (!trimmed) return;
-      const nextLists = listsRef.current.map((l) =>
-        l.id === listId
-          ? {
-              ...l,
-              headings: (l.headings ?? []).map((h) =>
-                h.id === headingId ? { ...h, title: trimmed } : h
-              ),
-            }
-          : l
-      );
-      await persistLists(nextLists);
-    },
-    [persistLists]
-  );
-
-  const moveListHeading = useCallback(
-    async (listId: string, headingId: string, direction: -1 | 1) => {
-      const list = listsRef.current.find((l) => l.id === listId);
-      if (!list?.headings) return;
-      const idx = list.headings.findIndex((h) => h.id === headingId);
-      const target = idx + direction;
-      if (idx === -1 || target < 0 || target >= list.headings.length) return;
-      const reordered = [...list.headings];
-      const [moved] = reordered.splice(idx, 1);
-      reordered.splice(target, 0, moved);
-      const nextLists = listsRef.current.map((l) =>
-        l.id === listId ? { ...l, headings: reordered } : l
-      );
-      await persistLists(nextLists);
-      triggerHaptic('light');
-    },
-    [persistLists, triggerHaptic]
-  );
-
-  const reorderListHeading = useCallback(
-    async (listId: string, fromIndex: number, toIndex: number) => {
-      const list = listsRef.current.find((l) => l.id === listId);
-      if (!list?.headings) return;
-      if (
-        fromIndex === toIndex ||
-        fromIndex < 0 ||
-        toIndex < 0 ||
-        fromIndex >= list.headings.length ||
-        toIndex >= list.headings.length
-      ) {
-        return;
-      }
-      const reordered = [...list.headings];
-      const [moved] = reordered.splice(fromIndex, 1);
-      reordered.splice(toIndex, 0, moved);
-      const nextLists = listsRef.current.map((l) =>
-        l.id === listId ? { ...l, headings: reordered } : l
-      );
-      await persistLists(nextLists);
-      triggerHaptic('light');
-    },
-    [persistLists, triggerHaptic]
-  );
-
-  const deleteListHeading = useCallback(
-    async (listId: string, headingId: string) => {
-      const nextLists = listsRef.current.map((l) =>
-        l.id === listId
-          ? {
-              ...l,
-              headings: (l.headings ?? []).filter((h) => h.id !== headingId),
-            }
-          : l
-      );
-      const nextTasks = tasksRef.current.map((t) =>
-        t.listId === listId && t.headingId === headingId
-          ? { ...t, headingId: undefined }
-          : t
-      );
-      await Promise.all([persistLists(nextLists), persistTasks(nextTasks)]);
-      triggerHaptic('light');
-    },
-    [persistLists, persistTasks, triggerHaptic]
   );
 
   const updateSettings = useCallback(
@@ -1088,11 +1010,6 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       updateList,
       deleteList,
       reorderLists,
-      addListHeading,
-      renameListHeading,
-      moveListHeading,
-      reorderListHeading,
-      deleteListHeading,
       updateSettings,
       refreshPermissions,
       enableAlarmKit,
@@ -1122,11 +1039,6 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       updateList,
       deleteList,
       reorderLists,
-      addListHeading,
-      renameListHeading,
-      moveListHeading,
-      reorderListHeading,
-      deleteListHeading,
       updateSettings,
       refreshPermissions,
       enableAlarmKit,

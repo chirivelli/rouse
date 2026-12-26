@@ -1,5 +1,13 @@
 export type AlertMode = 'alarm' | 'notification' | 'none';
 
+export type RepeatRule =
+  | 'daily'
+  | 'weekdays'
+  | 'weekends'
+  | 'weekly'
+  | 'monthly'
+  | 'yearly';
+
 export type AlarmDeliveryBackend = 'alarmkit' | 'notification' | 'none';
 
 export type SmartListId =
@@ -28,11 +36,6 @@ export const DEFAULT_SMART_LISTS: SmartListConfig[] = [
   { id: 'deleted', enabled: false },
 ];
 
-export interface ListHeading {
-  id: string;
-  title: string;
-}
-
 export interface ListItem {
   id: string;
   name: string;
@@ -43,7 +46,6 @@ export interface ListItem {
   color?: string;
   /** Whether this list is pinned to the top grid on the Home screen */
   pinned?: boolean;
-  headings?: ListHeading[];
   createdAt: number;
 }
 
@@ -65,12 +67,14 @@ export interface TaskItem {
   createdAt: number;
   /** Optional parent List (omitted when task lives in Inbox) */
   listId?: string;
-  /** Optional heading section inside the parent List */
-  headingId?: string;
   /** Unix timestamp in ms when the task is due / alert should fire */
   dueAt?: number;
   /** False for date-only (all-day) tasks with no specific clock time. Defaults to true when dueAt is set. */
   hasTime?: boolean;
+  /** Optional recurrence rule (Daily, Weekdays, Weekends, Weekly, Monthly, Yearly) */
+  repeat?: RepeatRule;
+  /** Flagged state (Apple Reminders orange flag) */
+  flagged?: boolean;
   /** Whether the user wants a full AlarmKit alarm, a gentle notification, or no alert */
   alertMode: AlertMode;
   /** Per-task snooze duration in minutes (e.g. 9, 10, 5, 15, etc.) */
