@@ -1,4 +1,4 @@
-import { Stack } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -8,39 +8,50 @@ import { usePalette } from '../theme/theme';
 
 export default function RootLayout() {
   const p = usePalette();
+  const remindersHeaderOptions = {
+    headerShown: true,
+    headerLargeTitleEnabled: true,
+    headerLargeTitleShadowVisible: false,
+    headerBackButtonDisplayMode: 'minimal' as const,
+  };
+
+  const homeBg = p.scheme === 'dark' ? '#000000' : '#F2F2F7';
 
   return (
     <SafeAreaProvider>
-      <TaskProvider>
-        <StatusBar style="auto" />
-        <Stack
-          screenOptions={{
-            headerShown: false,
-            contentStyle: { backgroundColor: p.canvas },
-          }}
-        >
-          <Stack.Screen
-            name="index"
-            options={{
-              headerShown: true,
-              headerTransparent: true,
-              headerTitle: '',
-              headerShadowVisible: false,
+      <ThemeProvider value={p.scheme === 'dark' ? DarkTheme : DefaultTheme}>
+        <TaskProvider>
+          <StatusBar style="auto" />
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: p.canvas },
             }}
-          />
-          <Stack.Screen name="inbox" />
-          <Stack.Screen name="today" />
-          <Stack.Screen name="upcoming" />
-          <Stack.Screen name="tomorrow" />
-          <Stack.Screen name="all" />
-          <Stack.Screen name="alarms" />
-          <Stack.Screen name="deleted" />
-          <Stack.Screen name="completed" />
-          <Stack.Screen name="settings" />
-          <Stack.Screen name="list/[id]" />
-          <Stack.Screen name="task/[id]" />
-        </Stack>
-      </TaskProvider>
+          >
+            <Stack.Screen
+              name="index"
+              options={{
+                headerShown: true,
+                headerTransparent: true,
+                headerTitle: '',
+                headerShadowVisible: false,
+                contentStyle: { backgroundColor: homeBg },
+              }}
+            />
+            <Stack.Screen name="inbox" options={remindersHeaderOptions} />
+            <Stack.Screen name="today" options={remindersHeaderOptions} />
+            <Stack.Screen name="upcoming" options={remindersHeaderOptions} />
+            <Stack.Screen name="tomorrow" options={remindersHeaderOptions} />
+            <Stack.Screen name="all" options={remindersHeaderOptions} />
+            <Stack.Screen name="alarms" options={remindersHeaderOptions} />
+            <Stack.Screen name="deleted" options={remindersHeaderOptions} />
+            <Stack.Screen name="completed" options={remindersHeaderOptions} />
+            <Stack.Screen name="settings" />
+            <Stack.Screen name="list/[id]" options={remindersHeaderOptions} />
+            <Stack.Screen name="task/[id]" />
+          </Stack>
+        </TaskProvider>
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }

@@ -178,7 +178,6 @@ export function TaskScrollView({
   const dismissActive = useCallback(() => {
     if (expandedTaskId) {
       Keyboard.dismiss();
-      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       setExpandedTaskId(null);
     }
   }, [expandedTaskId, setExpandedTaskId]);
@@ -214,24 +213,30 @@ export function TaskScrollView({
       <View ref={containerRef} style={styles.flex} collapsable={false}>
         <ScrollView
           ref={scrollRef}
-          keyboardShouldPersistTaps="handled"
+          alwaysBounceVertical
+          keyboardShouldPersistTaps="always"
           showsVerticalScrollIndicator={false}
           scrollEventThrottle={16}
           onScroll={(e) => {
             scrollYRef.current = e.nativeEvent.contentOffset.y;
             rest.onScroll?.(e);
           }}
-          contentContainerStyle={[styles.defaultScroll, contentContainerStyle]}
+          contentContainerStyle={[
+            styles.defaultScroll,
+            expandedTaskId ? styles.expandedScrollFill : null,
+            contentContainerStyle,
+          ]}
           {...rest}
           scrollEnabled={!dropCtx?.draggingTaskId && rest.scrollEnabled !== false}
         >
-          <Pressable
-            style={styles.flex}
-            onPress={dismissActive}
-            accessible={false}
-          >
-            {children}
-          </Pressable>
+          {children}
+          {expandedTaskId ? (
+            <Pressable
+              style={styles.dismissFlex}
+              onPress={dismissActive}
+              accessible={false}
+            />
+          ) : null}
         </ScrollView>
       </View>
     </ScrollEnsureContext.Provider>
@@ -281,6 +286,7 @@ interface DragTaskOverlayState {
 export function Screen({
   children,
   fab = true,
+  fabColor,
   avoidKeyboard = true,
   onAdd,
   dropDefaults,
@@ -290,10 +296,12 @@ export function Screen({
   onTaskDrop,
   allowDropAboveFirstHeading = false,
   backgroundColor,
+  hideGrain = false,
   useNativeHeader = false,
 }: {
   children: React.ReactNode;
   fab?: boolean;
+  fabColor?: string;
   avoidKeyboard?: boolean;
   onAdd?: () => void;
   dropDefaults?: {
@@ -306,6 +314,7 @@ export function Screen({
   onTaskDrop?: (task: TaskItem, slot: ScreenDropSlot) => void;
   allowDropAboveFirstHeading?: boolean;
   backgroundColor?: string;
+  hideGrain?: boolean;
   useNativeHeader?: boolean;
 }) {
   const p = usePalette();
@@ -469,7 +478,6 @@ export function Screen({
   const dismissActive = useCallback(() => {
     if (expandedTaskId) {
       Keyboard.dismiss();
-      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       setExpandedTaskId(null);
     }
   }, [expandedTaskId, setExpandedTaskId]);
@@ -628,9 +636,9 @@ export function Screen({
       fabPan.setValue({ x: dx, y: dy });
 
       const { width: screenW, height: screenH } = Dimensions.get('window');
-      const bottomY = screenH - (insetsBottomRef.current + 18) - 29;
-      const inboxX = 27 + 22;
-      const cancelX = screenW - 27 - 22;
+      const bottomY = screenH - Math.max(insetsBottomRef.current - 6, 20) - 25;
+      const inboxX = 26 + 25;
+      const cancelX = screenW - 26 - 25;
 
       const distInbox = Math.hypot(moveX - inboxX, moveY - bottomY);
       const distCancel = Math.hypot(moveX - cancelX, moveY - bottomY);
@@ -640,9 +648,9 @@ export function Screen({
       }
 
       // Symmetric tight corner-only zones for both targets so neither hijacks lower list rows
-      const inboxThreshold = hoverTargetRef.current === 'inbox' ? 60 : 44;
-      const cancelThreshold = hoverTargetRef.current === 'cancel' ? 60 : 44;
-      const inBottomCorner = moveY >= bottomY - 38;
+      const inboxThreshold = hoverTargetRef.current === 'inbox' ? 62 : 48;
+      const cancelThreshold = hoverTargetRef.current === 'cancel' ? 62 : 48;
+      const inBottomCorner = moveY >= bottomY - 46;
       let nextHover: 'none' | 'inbox' | 'cancel' = 'none';
       if (
         !hideLeftTargetRef.current &&
@@ -663,39 +671,39 @@ export function Screen({
         hoverTargetRef.current = nextHover;
 
         if (nextHover === 'inbox') {
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
           inboxExpandAnim.stopAnimation();
           Animated.spring(inboxExpandAnim, {
             toValue: 1,
-            damping: 20,
-            stiffness: 220,
+            damping: 16,
+            stiffness: 280,
             useNativeDriver: true,
           }).start();
         } else if (prevHover === 'inbox') {
           inboxExpandAnim.stopAnimation();
           Animated.spring(inboxExpandAnim, {
             toValue: 0,
-            damping: 22,
-            stiffness: 240,
+            damping: 20,
+            stiffness: 260,
             useNativeDriver: true,
           }).start();
         }
 
         if (nextHover === 'cancel') {
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
           cancelHoverAnim.stopAnimation();
           Animated.spring(cancelHoverAnim, {
             toValue: 1,
-            damping: 20,
-            stiffness: 220,
+            damping: 16,
+            stiffness: 280,
             useNativeDriver: true,
           }).start();
         } else if (prevHover === 'cancel') {
           cancelHoverAnim.stopAnimation();
           Animated.spring(cancelHoverAnim, {
             toValue: 0,
-            damping: 22,
-            stiffness: 240,
+            damping: 20,
+            stiffness: 260,
             useNativeDriver: true,
           }).start();
         }
@@ -838,7 +846,6 @@ export function Screen({
           ...dropDefaultsRef.current,
           insertBeforeTaskId: slot.insertBeforeTaskId,
           insertAfterTaskId: slot.insertAfterTaskId,
-          headingId: slot.headingId,
         });
       } else if (onAddRef.current) {
         onAddRef.current();
@@ -1153,9 +1160,10 @@ export function Screen({
     <GlassMenuContext.Provider value={glassMenuCtx}>
       <DropRegistryContext.Provider value={dropRegistryCtx}>
         {needsScreenResponder ? (
-          <View style={styles.flex} {...taskDragPanResponder.panHandlers}>
+          <View style={styles.flex} collapsable={false} {...taskDragPanResponder.panHandlers}>
             <Pressable
               style={contentStyle}
+              collapsable={false}
               onPress={dismissActive}
               accessible={false}
             >
@@ -1163,40 +1171,40 @@ export function Screen({
             </Pressable>
           </View>
         ) : (
-          <View style={contentStyle}>{children}</View>
+          <View style={contentStyle} collapsable={false}>
+            {children}
+          </View>
         )}
       </DropRegistryContext.Provider>
     </GlassMenuContext.Provider>
   );
 
   return (
-    <View style={[styles.flex, { backgroundColor: backgroundColor ?? p.canvas }]}>
-      <Image
-        source={grain}
-        resizeMode="repeat"
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          { width: '100%', height: '100%', opacity: p.grainOpacity },
-        ]}
-      />
+    <View
+      collapsable={false}
+      style={[styles.flex, { backgroundColor: backgroundColor ?? p.canvas }]}
+    >
+      {!hideGrain && (
+        <Image
+          source={grain}
+          resizeMode="repeat"
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            { width: '100%', height: '100%', opacity: p.grainOpacity },
+          ]}
+        />
+      )}
       {avoidKeyboard ? (
         <KeyboardAvoidingView
           style={styles.flex}
+          collapsable={false}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           {inner}
-          {expandedTaskId ? (
-            <ExpandedTaskActionBar bottomOffset={keyboardVisible ? 10 : insets.bottom + 18} />
-          ) : null}
         </KeyboardAvoidingView>
       ) : (
-        <>
-          {inner}
-          {expandedTaskId ? (
-            <ExpandedTaskActionBar bottomOffset={insets.bottom + 18} />
-          ) : null}
-        </>
+        inner
       )}
 
       {/* Soft rounded Things 3 insertion slot pill while dragging over a list */}
@@ -1268,152 +1276,82 @@ export function Screen({
         </Animated.View>
       ) : null}
 
-      {/* Expanding dark "Add to Inbox" dome (Things 3 reference) */}
+      {/* Bottom-left Liquid Glass target (New List / Add to Inbox) */}
       {!hideLeftTarget && (
-        <>
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              styles.inboxDome,
-              {
-                bottom: insets.bottom - 68,
-                backgroundColor:
-                  p.scheme === 'dark' ? '#363C4A' : '#4A515E',
-                opacity: inboxExpandAnim,
-                transform: [
-                  {
-                    scale: inboxExpandAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [0.24, 1],
-                    }),
-                  },
-                ],
-              },
-            ]}
-          />
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              styles.inboxDomeLabelWrap,
-              {
-                bottom: insets.bottom + 60,
-                opacity: inboxExpandAnim,
-                transform: [
-                  {
-                    translateY: inboxExpandAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [10, 0],
-                    }),
-                  },
-                ],
-              },
-            ]}
-          >
-            <Text style={styles.inboxDomeLabel}>
-              {leftTarget?.label ?? 'Add to\nInbox'}
-            </Text>
-          </Animated.View>
-
-          {/* Bottom-left compact target circle (fades out as dome blooms) */}
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              styles.inboxTargetSlot,
-              {
-                bottom: insets.bottom + 25,
-                opacity: Animated.multiply(
-                  targetsAnim,
-                  inboxExpandAnim.interpolate({
-                    inputRange: [0, 0.5, 1],
-                    outputRange: [1, 0, 0],
-                  })
-                ),
-                transform: [
-                  {
-                    scale: targetsAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [0.5, 1],
-                    }),
-                  },
-                ],
-              },
-            ]}
-          >
-            <View
-              style={[
-                styles.dropTargetCircle,
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.inboxTargetSlot,
+            {
+              bottom: Math.max(insets.bottom - 6, 20),
+              opacity: targetsAnim,
+              transform: [
                 {
-                  backgroundColor:
-                    p.scheme === 'dark' ? '#3A4150' : '#4A515E',
+                  scale: targetsAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0.5, 1],
+                  }),
                 },
-              ]}
-            >
-              <AppIcon
-                name={leftTarget?.icon ?? 'tray'}
-                size={20}
-                color="#FFFFFF"
-              />
-            </View>
+              ],
+            },
+          ]}
+        >
+          <Animated.View
+            style={{
+              transform: [
+                {
+                  scale: inboxExpandAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [1, 1.24],
+                  }),
+                },
+              ],
+            }}
+          >
+            {supportsLiquidGlass() ? (
+              <GlassView
+                glassEffectStyle="regular"
+                colorScheme={p.scheme}
+                tintColor={p.blue}
+                style={styles.dropTargetCircle}
+              >
+                <AppIcon
+                  name={leftTarget?.icon ?? 'tray'}
+                  size={25}
+                  color="#FFFFFF"
+                  weight="medium"
+                />
+              </GlassView>
+            ) : (
+              <View
+                style={[
+                  styles.dropTargetCircle,
+                  {
+                    backgroundColor: p.blue,
+                    boxShadow: depth(p).fab,
+                  },
+                ]}
+              >
+                <AppIcon
+                  name={leftTarget?.icon ?? 'tray'}
+                  size={25}
+                  color="#FFFFFF"
+                  weight="medium"
+                />
+              </View>
+            )}
           </Animated.View>
-        </>
+        </Animated.View>
       )}
 
-      {/* Expanding dark "Cancel" dome (tucked tightly in bottom-right corner) */}
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.cancelDome,
-          {
-            bottom: insets.bottom - 68,
-            backgroundColor:
-              p.scheme === 'dark' ? '#363C4A' : '#4A515E',
-            opacity: cancelHoverAnim,
-            transform: [
-              {
-                scale: cancelHoverAnim.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [0.24, 1],
-                }),
-              },
-            ],
-          },
-        ]}
-      />
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.cancelDomeLabelWrap,
-          {
-            bottom: insets.bottom + 72,
-            opacity: cancelHoverAnim,
-            transform: [
-              {
-                translateY: cancelHoverAnim.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [10, 0],
-                }),
-              },
-            ],
-          },
-        ]}
-      >
-        <Text style={styles.cancelDomeLabel}>Cancel</Text>
-      </Animated.View>
-
-      {/* Bottom-right compact Cancel X circle (fades out as cancel dome blooms) */}
+      {/* Bottom-right Liquid Glass Cancel target */}
       <Animated.View
         pointerEvents="none"
         style={[
           styles.cancelTargetSlot,
           {
-            bottom: insets.bottom + 25,
-            opacity: Animated.multiply(
-              targetsAnim,
-              cancelHoverAnim.interpolate({
-                inputRange: [0, 0.5, 1],
-                outputRange: [1, 0, 0],
-              })
-            ),
+            bottom: Math.max(insets.bottom - 6, 20),
+            opacity: targetsAnim,
             transform: [
               {
                 scale: targetsAnim.interpolate({
@@ -1425,17 +1363,41 @@ export function Screen({
           },
         ]}
       >
-        <View
-          style={[
-            styles.cancelTargetCircle,
-            {
-              backgroundColor:
-                p.scheme === 'dark' ? '#3A4150' : '#4A515E',
-            },
-          ]}
+        <Animated.View
+          style={{
+            transform: [
+              {
+                scale: cancelHoverAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [1, 1.24],
+                }),
+              },
+            ],
+          }}
         >
-          <AppIcon name="xmark" size={18} color="#FFFFFF" weight="semibold" />
-        </View>
+          {supportsLiquidGlass() ? (
+            <GlassView
+              glassEffectStyle="regular"
+              colorScheme={p.scheme}
+              tintColor={p.danger}
+              style={styles.cancelTargetCircle}
+            >
+              <AppIcon name="xmark" size={20} color="#FFFFFF" weight="semibold" />
+            </GlassView>
+          ) : (
+            <View
+              style={[
+                styles.cancelTargetCircle,
+                {
+                  backgroundColor: p.danger,
+                  boxShadow: depth(p).fab,
+                },
+              ]}
+            >
+              <AppIcon name="xmark" size={20} color="#FFFFFF" weight="semibold" />
+            </View>
+          )}
+        </Animated.View>
       </Animated.View>
 
       {/* Draggable Magic Plus FAB */}
@@ -1445,7 +1407,7 @@ export function Screen({
           style={[
             styles.fabSlot,
             {
-              bottom: insets.bottom + 18,
+              bottom: Math.max(insets.bottom - 6, 20),
               zIndex: 50,
               transform: [
                 { translateX: fabPan.x },
@@ -1458,36 +1420,36 @@ export function Screen({
           {supportsLiquidGlass() ? (
             <GlassView
               glassEffectStyle="regular"
-              tintColor={p.blue}
-              isInteractive
+              colorScheme={p.scheme}
+              tintColor={fabColor ?? p.blue}
               accessibilityRole="button"
               accessibilityLabel="Add to-do. Drag to place in list or drop on Inbox."
               style={{
-                width: 58,
-                height: 58,
-                borderRadius: 29,
+                width: 50,
+                height: 50,
+                borderRadius: 25,
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
             >
-              <AppIcon name="plus" size={28} color="#FFFFFF" weight="semibold" />
+              <AppIcon name="plus" size={22} color="#FFFFFF" weight="regular" />
             </GlassView>
           ) : (
             <View
               accessibilityRole="button"
               accessibilityLabel="Add to-do. Drag to place in list or drop on Inbox."
               style={{
-                width: 58,
-                height: 58,
-                borderRadius: 29,
+                width: 50,
+                height: 50,
+                borderRadius: 25,
                 alignItems: 'center',
                 justifyContent: 'center',
-                backgroundColor: p.blue,
-                backgroundImage: blueGradient(p),
+                backgroundColor: fabColor ?? p.blue,
+                backgroundImage: fabColor ? undefined : blueGradient(p),
                 boxShadow: depth(p).fab,
               }}
             >
-              <AppIcon name="plus" size={28} color="#FFFFFF" weight="semibold" />
+              <AppIcon name="plus" size={22} color="#FFFFFF" weight="regular" />
             </View>
           )}
         </Animated.View>
@@ -1513,198 +1475,6 @@ export function Screen({
           }}
         />
       ) : null}
-    </View>
-  );
-}
-
-/** Things 3 floating dark pill action bar shown while a task card is expanded. */
-function ExpandedTaskActionBar({ bottomOffset }: { bottomOffset: number }) {
-  const p = usePalette();
-  const {
-    tasks,
-    lists,
-    expandedTaskId,
-    draftTaskId,
-    setExpandedTaskId,
-    clearDraftId,
-    updateTask,
-    deleteTask,
-    toggleComplete,
-    addTask,
-  } = useTasks();
-
-  const task = tasks.find((t) => t.id === expandedTaskId);
-  if (!task) return null;
-
-  const collapse = () => {
-    Keyboard.dismiss();
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setExpandedTaskId(null);
-  };
-
-  const handleMove = () => {
-    void Haptics.selectionAsync();
-    const destinations: { label: string; listId?: string }[] = [
-      { label: 'Inbox', listId: undefined },
-      ...lists.map((l) => ({
-        label: l.name,
-        listId: l.id,
-      })),
-    ];
-
-    if (Platform.OS === 'ios') {
-      ActionSheetIOS.showActionSheetWithOptions(
-        {
-          title: 'Move to…',
-          options: ['Cancel', ...destinations.map((d) => d.label)],
-          cancelButtonIndex: 0,
-        },
-        (idx) => {
-          if (idx === 0) return;
-          const dest = destinations[idx - 1];
-          if (!dest) return;
-          void updateTask(task.id, {
-            listId: dest.listId,
-          });
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        }
-      );
-    } else {
-      Alert.alert(
-        'Move to…',
-        undefined,
-        [
-          ...destinations.slice(0, 6).map((dest) => ({
-            text: dest.label,
-            onPress: () =>
-              void updateTask(task.id, {
-                listId: dest.listId,
-              }),
-          })),
-          { text: 'Cancel', style: 'cancel' as const },
-        ]
-      );
-    }
-  };
-
-  const handleDelete = () => {
-    Keyboard.dismiss();
-    clearDraftId(task.id);
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setExpandedTaskId(null);
-    const isEmptyDraft = draftTaskId === task.id && !task.title.trim();
-    void deleteTask(task.id, isEmptyDraft ? { permanent: true } : undefined);
-  };
-
-  const handleMore = () => {
-    void Haptics.selectionAsync();
-    const completeLabel = task.completed ? 'Reopen To-Do' : 'Mark Completed';
-    if (Platform.OS === 'ios') {
-      ActionSheetIOS.showActionSheetWithOptions(
-        {
-          options: ['Cancel', 'Open Details', completeLabel, 'Duplicate'],
-          cancelButtonIndex: 0,
-        },
-        (idx) => {
-          if (idx === 1) {
-            collapse();
-            router.push({ pathname: '/task/[id]', params: { id: task.id } });
-          } else if (idx === 2) {
-            collapse();
-            void toggleComplete(task.id);
-          } else if (idx === 3) {
-            collapse();
-            void addTask({
-              title: task.title || 'Untitled To-Do',
-              notes: task.notes,
-              listId: task.listId,
-              headingId: task.headingId,
-              dueAt: task.dueAt,
-              hasTime: task.hasTime,
-              alertMode: task.alertMode,
-              snoozeMinutes: task.snoozeMinutes,
-            });
-          }
-        }
-      );
-    } else {
-      collapse();
-      router.push({ pathname: '/task/[id]', params: { id: task.id } });
-    }
-  };
-
-  const glassAvailable = supportsLiquidGlass();
-  const pillBg = p.scheme === 'dark' ? '#323846' : '#2B303B';
-  const iconInk = glassAvailable ? p.ink : '#EDF0F4';
-
-  const barContent = (
-    <>
-      <Pressable
-        onPress={handleMove}
-        hitSlop={6}
-        style={({ pressed }) => [styles.actionBarBtn, pressed && { opacity: 0.6 }]}
-      >
-        <AppIcon name="arrow.right" size={15} color={iconInk} />
-        <Text style={[styles.actionBarText, { color: iconInk }]}>Move</Text>
-      </Pressable>
-
-      <View
-        style={[
-          styles.actionBarDivider,
-          { backgroundColor: glassAvailable ? p.hairline : 'rgba(255,255,255,0.16)' },
-        ]}
-      />
-
-      <Pressable
-        onPress={handleDelete}
-        hitSlop={6}
-        accessibilityLabel="Delete to-do"
-        style={({ pressed }) => [styles.actionBarIconBtn, pressed && { opacity: 0.6 }]}
-      >
-        <AppIcon name="trash" size={17} color={p.danger} />
-      </Pressable>
-
-      <View
-        style={[
-          styles.actionBarDivider,
-          { backgroundColor: glassAvailable ? p.hairline : 'rgba(255,255,255,0.16)' },
-        ]}
-      />
-
-      <Pressable
-        onPress={handleMore}
-        hitSlop={6}
-        accessibilityLabel="More actions"
-        style={({ pressed }) => [styles.actionBarIconBtn, pressed && { opacity: 0.6 }]}
-      >
-        <AppIcon name="ellipsis" size={17} color={iconInk} />
-      </Pressable>
-    </>
-  );
-
-  return (
-    <View style={[styles.actionBarSlot, { bottom: bottomOffset }]} pointerEvents="box-none">
-      {glassAvailable ? (
-        <GlassView
-          glassEffectStyle="regular"
-          isInteractive
-          style={styles.actionBarGlassPill}
-        >
-          {barContent}
-        </GlassView>
-      ) : (
-        <View
-          style={[
-            styles.actionBarPill,
-            {
-              backgroundColor: pillBg,
-              boxShadow: depth(p).card,
-            },
-          ]}
-        >
-          {barContent}
-        </View>
-      )}
     </View>
   );
 }
@@ -1735,6 +1505,7 @@ export function CircleButton({
       >
         <GlassView
           glassEffectStyle="regular"
+          colorScheme={p.scheme}
           isInteractive
           style={{
             width: size,
@@ -1933,6 +1704,7 @@ function GlassMenuOverlay({
         {useGlass ? (
           <GlassView
             glassEffectStyle="regular"
+            colorScheme={p.scheme}
             isInteractive
             style={styles.glassMenuFill}
           >
@@ -1996,6 +1768,7 @@ export function GlassMenuButton({
         >
           <GlassView
             glassEffectStyle="regular"
+            colorScheme={p.scheme}
             isInteractive
             style={{
               width: size,
@@ -2168,8 +1941,10 @@ function makeHeaderStyles(p: Palette) {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  defaultScroll: { flexGrow: 1, paddingBottom: 140 },
-  fabSlot: { position: 'absolute', right: 20 },
+  defaultScroll: { paddingBottom: 100 },
+  expandedScrollFill: { flexGrow: 1 },
+  dismissFlex: { flex: 1, minHeight: 120 },
+  fabSlot: { position: 'absolute', right: 26 },
   dropSlotPill: {
     position: 'absolute',
     top: 0,
@@ -2214,115 +1989,37 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
-  inboxDome: {
-    position: 'absolute',
-    left: -64,
-    width: 200,
-    height: 200,
-    borderRadius: 100,
-    zIndex: 38,
-  },
-  inboxDomeLabelWrap: {
-    position: 'absolute',
-    left: 20,
-    zIndex: 42,
-  },
-  inboxDomeLabel: {
-    fontSize: 17,
-    lineHeight: 22,
-    fontWeight: '600',
-    color: '#FFFFFF',
-  },
-  cancelDome: {
-    position: 'absolute',
-    right: -64,
-    width: 200,
-    height: 200,
-    borderRadius: 100,
-    zIndex: 38,
-  },
-  cancelDomeLabelWrap: {
-    position: 'absolute',
-    right: 22,
-    alignItems: 'flex-end',
-    zIndex: 42,
-  },
-  cancelDomeLabel: {
-    fontSize: 17,
-    lineHeight: 22,
-    fontWeight: '600',
-    color: '#FFFFFF',
-    textAlign: 'right',
-  },
   inboxTargetSlot: {
     position: 'absolute',
-    left: 27,
+    left: 26,
+    width: 50,
+    height: 50,
     alignItems: 'center',
+    justifyContent: 'center',
     zIndex: 40,
   },
   dropTargetCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 50,
+    height: 50,
+    borderRadius: 25,
     alignItems: 'center',
     justifyContent: 'center',
   },
   cancelTargetSlot: {
     position: 'absolute',
-    right: 27,
+    right: 26,
+    width: 50,
+    height: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
     zIndex: 40,
   },
   cancelTargetCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 50,
+    height: 50,
+    borderRadius: 25,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  actionBarSlot: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-  },
-  actionBarPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 44,
-    paddingHorizontal: 6,
-    borderRadius: 22,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.12)',
-  },
-  actionBarGlassPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 44,
-    paddingHorizontal: 6,
-    borderRadius: 22,
-  },
-  actionBarBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    height: '100%',
-  },
-  actionBarIconBtn: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 14,
-    height: '100%',
-  },
-  actionBarText: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#EDF0F4',
-  },
-  actionBarDivider: {
-    width: StyleSheet.hairlineWidth,
-    height: 18,
-    backgroundColor: 'rgba(255,255,255,0.16)',
   },
   glassMenuBackdrop: {
     ...StyleSheet.absoluteFill,

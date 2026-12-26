@@ -1,4 +1,6 @@
-import React, { useMemo } from 'react';
+import * as Haptics from 'expo-haptics';
+import { Stack } from 'expo-router';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
   LayoutAnimation,
@@ -9,8 +11,9 @@ import {
 } from 'react-native';
 
 import { AppIcon } from '../components/AppIcon';
-import { type GlassMenuItem, Screen, ScreenHeader, TaskScrollView } from '../components/Chrome';
-import { EmptyState } from '../components/EmptyState';
+import { Screen, TaskScrollView } from '../components/Chrome';
+import { QuickFindModal } from '../components/QuickFindModal';
+import { RemindersNavHeader } from '../components/RemindersTitleHeader';
 import { useTasks } from '../store/taskStore';
 import { type Palette, usePalette } from '../theme/theme';
 import { selectDeleted } from '../utils/groups';
@@ -20,7 +23,9 @@ export default function DeletedScreen() {
   const p = usePalette();
   const s = useMemo(() => makeStyles(p), [p]);
   const { tasks, restoreTask, deleteTask, emptyDeleted } = useTasks();
+  const [searchOpen, setSearchOpen] = useState(false);
   const items = useMemo(() => selectDeleted(tasks), [tasks]);
+  const accentColor = p.danger;
 
   const confirmEmpty = () => {
     Alert.alert(
@@ -39,18 +44,6 @@ export default function DeletedScreen() {
       ]
     );
   };
-
-  const deletedMenu: GlassMenuItem[] | undefined =
-    items.length > 0
-      ? [
-          {
-            label: 'Empty Deleted',
-            icon: 'trash',
-            destructive: true,
-            onPress: confirmEmpty,
-          },
-        ]
-      : undefined;
 
   const handleRestore = (id: string) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -76,20 +69,44 @@ export default function DeletedScreen() {
   };
 
   return (
-    <Screen fab={false}>
-      <TaskScrollView contentContainerStyle={s.scroll}>
-        <ScreenHeader
-          icon="trash.fill"
-          iconColor={p.danger}
-          title="Deleted"
-          moreMenu={deletedMenu}
-        />
+    <Screen
+      fab={false}
+      useNativeHeader
+      hideGrain
+      backgroundColor={p.scheme === 'dark' ? '#000000' : '#FFFFFF'}
+    >
+      <RemindersNavHeader title="Deleted" color={accentColor} />
 
+      <Stack.Toolbar placement="right">
+        {items.length > 0 && (
+          <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="Deleted options">
+            <Stack.Toolbar.MenuAction
+              icon="trash"
+              destructive
+              onPress={confirmEmpty}
+            >
+              Empty Deleted
+            </Stack.Toolbar.MenuAction>
+          </Stack.Toolbar.Menu>
+        )}
+        <Stack.Toolbar.Button
+          icon="magnifyingglass"
+          accessibilityLabel="Search"
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setSearchOpen(true);
+          }}
+        />
+      </Stack.Toolbar>
+
+      <TaskScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={s.scroll}
+      >
         {items.length === 0 ? (
-          <EmptyState
-            title="Trash is empty"
-            copy="Deleted to-dos land here so you can restore them or clear them out."
-          />
+          <View style={s.emptyWrap}>
+            <Text style={s.emptyText}>No Deleted Reminders</Text>
+          </View>
         ) : (
           <View style={s.list}>
             {items.map((t) => (
@@ -141,6 +158,8 @@ export default function DeletedScreen() {
           </View>
         )}
       </TaskScrollView>
+
+      <QuickFindModal visible={searchOpen} onClose={() => setSearchOpen(false)} />
     </Screen>
   );
 }
@@ -148,33 +167,41 @@ export default function DeletedScreen() {
 function makeStyles(p: Palette) {
   return StyleSheet.create({
     scroll: { paddingBottom: 60 },
-    list: { marginTop: 16, gap: 4 },
+    emptyWrap: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingTop: 180,
+    },
+    emptyText: {
+      fontSize: 17,
+      fontWeight: '400',
+      color: '#8E8E93',
+    },
+    list: { marginTop: 4 },
     row: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
-      marginHorizontal: 12,
-      paddingHorizontal: 14,
+      paddingHorizontal: 18,
       paddingVertical: 11,
-      borderRadius: 12,
-      backgroundColor: p.card,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: p.hairline,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: p.hairline,
     },
     body: { flex: 1, gap: 2 },
     title: {
-      fontSize: 16,
-      lineHeight: 21,
-      color: p.inkSecondary,
+      fontSize: 17,
+      lineHeight: 22,
+      color: '#8E8E93',
       textDecorationLine: 'line-through',
     },
     notes: {
-      fontSize: 13,
-      color: p.inkTertiary,
+      fontSize: 15,
+      color: '#8E8E93',
     },
     meta: {
-      fontSize: 12,
-      color: p.inkTertiary,
+      fontSize: 14,
+      color: '#8E8E93',
       fontVariant: ['tabular-nums'],
     },
     actions: {

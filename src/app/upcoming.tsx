@@ -1,14 +1,15 @@
-import { router } from 'expo-router';
-import React, { useMemo, useRef } from 'react';
-import { Animated, StyleSheet, Text, View } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import { router, Stack } from 'expo-router';
+import React, { useMemo, useRef, useState } from 'react';
+import { Animated, Keyboard, LayoutAnimation, StyleSheet, Text, View } from 'react-native';
 
 import {
   Screen,
-  ScreenHeader,
   TaskScrollView,
   useDropHeadingRegistration,
 } from '../components/Chrome';
-import { EmptyState } from '../components/EmptyState';
+import { QuickFindModal } from '../components/QuickFindModal';
+import { RemindersNavHeader } from '../components/RemindersTitleHeader';
 import { TaskRow } from '../components/TaskRow';
 import { useTasks } from '../store/taskStore';
 import { type Palette, usePalette } from '../theme/theme';
@@ -18,8 +19,19 @@ import { useSessionCompleted } from '../utils/useSessionCompleted';
 export default function UpcomingScreen() {
   const p = usePalette();
   const s = useMemo(() => makeStyles(p), [p]);
-  const { tasks, draftTaskId, startDraftTask, updateTask, toggleComplete } = useTasks();
+  const {
+    tasks,
+    expandedTaskId,
+    setExpandedTaskId,
+    draftTaskId,
+    startDraftTask,
+    updateTask,
+    toggleComplete,
+  } = useTasks();
   const { retainedIds, handleToggle } = useSessionCompleted();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const accentColor = p.star;
+
   const draftTask = useMemo(
     () => (draftTaskId ? tasks.find((t) => t.id === draftTaskId) : undefined),
     [tasks, draftTaskId]
@@ -28,7 +40,6 @@ export default function UpcomingScreen() {
     () => selectUpcoming(tasks, Date.now(), retainedIds),
     [tasks, retainedIds]
   );
-  // Only render a standalone draft row at the bottom if it isn't already inside a day group
   const draftInGroup = useMemo(
     () =>
       Boolean(
@@ -45,7 +56,6 @@ export default function UpcomingScreen() {
   }): { dueAt?: number; hasTime?: boolean } => {
     const FIVE_MIN = 5 * 60 * 1000;
 
-    // Dropped directly below a task -> if timed, that task's time + 5m; if date-only, keep date-only
     if (slot.insertAfterTaskId) {
       const prevTask = tasks.find((t) => t.id === slot.insertAfterTaskId);
       const prevTime = prevTask ? effectiveTime(prevTask) : undefined;
@@ -57,8 +67,6 @@ export default function UpcomingScreen() {
       }
     }
 
-    // Dropped before a task -> if there's a preceding task on the same day, follow it (+5m or date-only);
-    // otherwise (top of that day), set date-only with NO time!
     if (slot.insertBeforeTaskId) {
       for (const g of groups) {
         const idx = g.items.findIndex((t) => t.id === slot.insertBeforeTaskId);
@@ -78,7 +86,6 @@ export default function UpcomingScreen() {
       }
     }
 
-    // Dropped directly under a day header -> date-only with NO time
     const dayKey = slot.headingId ? Number(slot.headingId) : NaN;
     if (!Number.isNaN(dayKey) && dayKey > 0) {
       return { dueAt: startOfDay(dayKey), hasTime: false };
@@ -89,6 +96,10 @@ export default function UpcomingScreen() {
 
   return (
     <Screen
+      useNativeHeader
+      hideGrain
+      backgroundColor={p.scheme === 'dark' ? '#000000' : '#FFFFFF'}
+      fabColor={accentColor}
       onAdd={() => void startDraftTask()}
       onListDrop={(slot) => {
         const schedule = resolveDropSchedule(slot);
@@ -128,18 +139,44 @@ export default function UpcomingScreen() {
         void updateTask(task.id, { dueAt: nextDueAt });
       }}
     >
-      <TaskScrollView contentContainerStyle={s.scroll}>
-        <ScreenHeader
-          icon="calendar"
-          iconColor={p.star}
-          title="Upcoming"
-        />
+      <RemindersNavHeader title="Upcoming" color={accentColor} />
 
-        {/* Tapped + draft (no date/time yet) sits at the top before Tomorrow */}
+      <Stack.Toolbar placement="right">
+        {expandedTaskId ? (
+          <Stack.Toolbar.Button
+            icon="checkmark"
+            variant="prominent"
+            separateBackground
+            accessibilityLabel="Done"
+            onPress={() => {
+              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              Keyboard.dismiss();
+              LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+              setExpandedTaskId(null);
+            }}
+          />
+        ) : (
+          <Stack.Toolbar.Button
+            icon="magnifyingglass"
+            accessibilityLabel="Search"
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setSearchOpen(true);
+            }}
+          />
+        )}
+      </Stack.Toolbar>
+
+      <TaskScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={s.scroll}
+      >
         {floatingDraft && (
           <TaskRow
             key={floatingDraft.id}
             task={floatingDraft}
+            variant="reminders"
+            accentColor={accentColor}
             onToggle={() =>
               handleToggle(floatingDraft.id, floatingDraft.completed, toggleComplete)
             }
@@ -150,7 +187,9 @@ export default function UpcomingScreen() {
         )}
 
         {groups.length === 0 && !floatingDraft ? (
-          <EmptyState title="Nothing planned yet" copy="To-dos with a time after today show up here, grouped by day." />
+          <View style={s.emptyWrap}>
+            <Text style={s.emptyText}>No Reminders</Text>
+          </View>
         ) : (
           groups.map((g) => (
             <View key={g.key}>
@@ -164,6 +203,8 @@ export default function UpcomingScreen() {
                 <TaskRow
                   key={t.id}
                   task={t}
+                  variant="reminders"
+                  accentColor={accentColor}
                   sectionId={String(g.key)}
                   onToggle={() => handleToggle(t.id, t.completed, toggleComplete)}
                   onPress={() => router.push({ pathname: '/task/[id]', params: { id: t.id } })}
@@ -173,6 +214,8 @@ export default function UpcomingScreen() {
           ))
         )}
       </TaskScrollView>
+
+      <QuickFindModal visible={searchOpen} onClose={() => setSearchOpen(false)} />
     </Screen>
   );
 }
@@ -208,12 +251,23 @@ function UpcomingDayHeader({
 function makeStyles(p: Palette) {
   return StyleSheet.create({
     scroll: { paddingBottom: 140 },
+    emptyWrap: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingTop: 180,
+    },
+    emptyText: {
+      fontSize: 17,
+      fontWeight: '400',
+      color: '#8E8E93',
+    },
     dayHeader: {
       flexDirection: 'row',
       alignItems: 'flex-start',
       gap: 8,
-      marginHorizontal: 20,
-      marginTop: 28,
+      marginHorizontal: 18,
+      marginTop: 22,
       marginBottom: 4,
     },
     dayNum: {

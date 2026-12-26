@@ -1,15 +1,16 @@
-import { router } from 'expo-router';
-import React, { useMemo } from 'react';
-import { StyleSheet } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import { router, Stack } from 'expo-router';
+import React, { useMemo, useState } from 'react';
+import { Keyboard, LayoutAnimation, StyleSheet, Text, View } from 'react-native';
 
 import {
   type IconName,
   Screen,
-  ScreenHeader,
   SectionHeading,
   TaskScrollView,
 } from '../components/Chrome';
-import { EmptyState } from '../components/EmptyState';
+import { QuickFindModal } from '../components/QuickFindModal';
+import { RemindersNavHeader } from '../components/RemindersTitleHeader';
 import { TaskRow } from '../components/TaskRow';
 import { useTasks } from '../store/taskStore';
 import { usePalette } from '../theme/theme';
@@ -22,10 +23,22 @@ const open = (id: string) => router.push({ pathname: '/task/[id]', params: { id 
 
 export default function TodayScreen() {
   const p = usePalette();
-  const { tasks, settings, draftTaskId, startDraftTask, toggleComplete, snoozeTask } = useTasks();
+  const {
+    tasks,
+    settings,
+    expandedTaskId,
+    setExpandedTaskId,
+    draftTaskId,
+    startDraftTask,
+    toggleComplete,
+    snoozeTask,
+  } = useTasks();
 
   const now = useNow(15_000);
   const { retainedIds, handleToggle } = useSessionCompleted();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const accentColor = p.badge;
+
   const draftTask = useMemo(
     () => (draftTaskId ? tasks.find((t) => t.id === draftTaskId) : undefined),
     [tasks, draftTaskId]
@@ -44,12 +57,6 @@ export default function TodayScreen() {
       ),
     [nonDraftTasks, now, retainedIds, settings.defaultAllDayMinutes]
   );
-
-  const subtitle = new Date().toLocaleDateString([], {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-  });
 
   const sections: {
     key: string;
@@ -100,21 +107,49 @@ export default function TodayScreen() {
   const hasAny = sections.some((sec) => sec.items.length > 0);
 
   return (
-    <Screen onAdd={() => void startDraftTask()}>
-      <TaskScrollView contentContainerStyle={styles.scroll}>
-        <ScreenHeader
-          icon={`${new Date(now).getDate()}.calendar` as IconName}
-          iconColor={p.badge}
-          title="Today"
-          subtitle={subtitle}
-        />
+    <Screen
+      useNativeHeader
+      hideGrain
+      backgroundColor={p.scheme === 'dark' ? '#000000' : '#FFFFFF'}
+      fabColor={accentColor}
+      onAdd={() => void startDraftTask()}
+    >
+      <RemindersNavHeader title="Today" color={accentColor} />
 
-        {!hasAny && !draftTask ? (
-          <EmptyState
-            title="Nothing due today"
-            copy="Tap + and write the time into the to-do. Rouse picks it up and sets the alarm."
-            showExamples
+      <Stack.Toolbar placement="right">
+        {expandedTaskId ? (
+          <Stack.Toolbar.Button
+            icon="checkmark"
+            variant="prominent"
+            separateBackground
+            accessibilityLabel="Done"
+            onPress={() => {
+              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              Keyboard.dismiss();
+              LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+              setExpandedTaskId(null);
+            }}
           />
+        ) : (
+          <Stack.Toolbar.Button
+            icon="magnifyingglass"
+            accessibilityLabel="Search"
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setSearchOpen(true);
+            }}
+          />
+        )}
+      </Stack.Toolbar>
+
+      <TaskScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={styles.scroll}
+      >
+        {!hasAny && !draftTask ? (
+          <View style={styles.emptyWrap}>
+            <Text style={styles.emptyText}>No Reminders</Text>
+          </View>
         ) : (
           <>
             {sections.map((sec) =>
@@ -130,6 +165,8 @@ export default function TodayScreen() {
                     <TaskRow
                       key={t.id}
                       task={t}
+                      variant="reminders"
+                      accentColor={accentColor}
                       onToggle={() => handleToggle(t.id, t.completed, toggleComplete)}
                       onPress={() => open(t.id)}
                       onSnooze={() => void snoozeTask(t.id)}
@@ -142,6 +179,8 @@ export default function TodayScreen() {
               <TaskRow
                 key={draftTask.id}
                 task={draftTask}
+                variant="reminders"
+                accentColor={accentColor}
                 onToggle={() => handleToggle(draftTask.id, draftTask.completed, toggleComplete)}
                 onPress={() => open(draftTask.id)}
                 onSnooze={() => void snoozeTask(draftTask.id)}
@@ -150,10 +189,23 @@ export default function TodayScreen() {
           </>
         )}
       </TaskScrollView>
+
+      <QuickFindModal visible={searchOpen} onClose={() => setSearchOpen(false)} />
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
   scroll: { paddingBottom: 140 },
+  emptyWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingTop: 180,
+  },
+  emptyText: {
+    fontSize: 17,
+    fontWeight: '400',
+    color: '#8E8E93',
+  },
 });
