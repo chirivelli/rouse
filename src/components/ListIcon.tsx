@@ -1,11 +1,10 @@
-import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { usePalette } from '../theme/theme';
-import type { IconName } from './Chrome';
+import { AppIcon, type IconName, resolveIconName } from './AppIcon';
 
-export const AREA_COLORS = [
+export const LIST_COLORS = [
   '#2F7CF6', // Blue
   '#5E5CE6', // Indigo
   '#AF52DE', // Purple
@@ -20,48 +19,48 @@ export const AREA_COLORS = [
   '#6E7889', // Slate
 ] as const;
 
-export const AREA_ICONS: IconName[] = [
-  'home',
-  'briefcase',
-  'cart',
-  'cash',
-  'code-slash',
-  'business',
-  'heart',
-  'fitness',
+export const LIST_ICONS: IconName[] = [
+  'list.bullet',
+  'house.fill',
+  'briefcase.fill',
+  'cart.fill',
+  'banknote.fill',
+  'curlybraces',
+  'building.2.fill',
+  'heart.fill',
+  'figure.run',
   'airplane',
-  'car',
-  'book',
-  'school',
-  'restaurant',
-  'cafe',
-  'musical-notes',
-  'game-controller',
-  'film',
-  'camera',
-  'bulb',
+  'car.fill',
+  'book.fill',
+  'graduationcap.fill',
+  'fork.knife',
+  'cup.and.saucer.fill',
+  'music.note',
+  'gamecontroller.fill',
+  'film.fill',
+  'camera.fill',
+  'lightbulb.fill',
   'sparkles',
-  'flag',
-  'bookmark',
-  'star',
+  'flag.fill',
+  'bookmark.fill',
+  'star.fill',
   'repeat',
-  'person',
-  'people',
-  'paw',
-  'leaf',
-  'medkit',
-  'barbell',
-  'wallet',
-  'card',
-  'construct',
-  'hammer',
+  'person.fill',
+  'person.2.fill',
+  'pawprint.fill',
+  'leaf.fill',
+  'cross.case.fill',
+  'dumbbell.fill',
+  'wallet.bifold.fill',
+  'creditcard.fill',
+  'wrench.and.screwdriver.fill',
+  'hammer.fill',
   'globe',
-  'cube',
 ];
 
-export const DEFAULT_AREA_ICON: IconName = 'cube';
+export const DEFAULT_LIST_ICON: IconName = 'list.bullet';
 
-export function AreaIcon({
+export function ListIcon({
   icon,
   color,
   size = 30,
@@ -71,8 +70,8 @@ export function AreaIcon({
   size?: number;
 }) {
   const p = usePalette();
-  const bg = color ?? p.inkTertiary;
-  const resolvedIcon = (icon || DEFAULT_AREA_ICON) as IconName;
+  const bg = color ?? p.blue;
+  const resolvedIcon = resolveIconName(icon, DEFAULT_LIST_ICON);
   const glyphSize = Math.round(size * 0.54);
 
   return (
@@ -87,7 +86,7 @@ export function AreaIcon({
         },
       ]}
     >
-      <Ionicons name={resolvedIcon} size={glyphSize} color="#FFFFFF" />
+      <AppIcon name={resolvedIcon} size={glyphSize} color="#FFFFFF" weight="semibold" />
     </View>
   );
 }

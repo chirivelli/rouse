@@ -10,7 +10,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import RouseAlarmKit from '../../modules/rouse-native';
 import {
@@ -28,29 +28,32 @@ import {
 import {
   type AlertMode,
   type AppSettings,
-  type AreaItem,
   type ChecklistItem,
   DEFAULT_SETTINGS,
   DEFAULT_SMART_LISTS,
   INITIAL_TASK_SNOOZE_MINUTES,
-  type ProjectHeading,
-  type ProjectItem,
+  type ListHeading,
+  type ListItem,
   type SmartListConfig,
   type TaskItem,
 } from '../types/task';
 
-const TASKS_STORAGE_KEY = '@rouse/tasks/v1';
-const AREAS_STORAGE_KEY = '@rouse/areas/v1';
-const PROJECTS_STORAGE_KEY = '@rouse/projects/v1';
+const TASKS_STORAGE_KEY = '@rouse/tasks/v2';
+const LISTS_STORAGE_KEY = '@rouse/lists/v2';
+const LEGACY_STORAGE_KEYS = [
+  '@rouse/tasks/v1',
+  '@rouse/lists/v1',
+  '@rouse/areas/v1',
+  '@rouse/projects/v1',
+];
 const SETTINGS_STORAGE_KEY = '@rouse/settings/v1';
 
 interface AddTaskInput {
   title: string;
   notes?: string;
   checklist?: ChecklistItem[];
-  projectId?: string;
+  listId?: string;
   headingId?: string;
-  areaId?: string;
   dueAt?: number;
   hasTime?: boolean;
   alertMode?: AlertMode;
@@ -62,9 +65,8 @@ interface UpdateTaskPatch {
   title?: string;
   notes?: string;
   checklist?: ChecklistItem[];
-  projectId?: string | undefined;
+  listId?: string | undefined;
   headingId?: string | undefined;
-  areaId?: string | undefined;
   dueAt?: number | undefined;
   hasTime?: boolean | undefined;
   alertMode?: AlertMode;
@@ -74,8 +76,7 @@ interface UpdateTaskPatch {
 
 interface TaskContextValue {
   tasks: TaskItem[];
-  areas: AreaItem[];
-  projects: ProjectItem[];
+  lists: ListItem[];
   settings: AppSettings;
   permissions: AlertPermissionState;
   loaded: boolean;
@@ -84,9 +85,8 @@ interface TaskContextValue {
   setExpandedTaskId: (id: string | null) => void;
   startDraftTask: (defaults?: {
     title?: string;
-    projectId?: string;
+    listId?: string;
     headingId?: string;
-    areaId?: string;
     dueAt?: number;
     hasTime?: boolean;
     insertBeforeTaskId?: string;
@@ -111,25 +111,20 @@ interface TaskContextValue {
   restoreTask: (id: string) => Promise<void>;
   emptyDeleted: () => Promise<void>;
   clearCompleted: () => Promise<void>;
-  addArea: (
-    input: string | { name: string; icon?: string; color?: string }
-  ) => Promise<AreaItem>;
-  updateArea: (
+  addList: (
+    input: string | { name: string; notes?: string; icon?: string; color?: string; pinned?: boolean }
+  ) => Promise<ListItem>;
+  updateList: (
     id: string,
-    patch: string | { name?: string; icon?: string; color?: string }
+    patch: string | { name?: string; notes?: string; icon?: string; color?: string; pinned?: boolean }
   ) => Promise<void>;
-  deleteArea: (id: string) => Promise<void>;
-  addProject: (input: { name: string; notes?: string; areaId?: string }) => Promise<ProjectItem>;
-  updateProject: (
-    id: string,
-    patch: { name?: string; notes?: string; areaId?: string | undefined; completed?: boolean }
-  ) => Promise<void>;
-  deleteProject: (id: string) => Promise<void>;
-  addProjectHeading: (projectId: string, title: string) => Promise<ProjectHeading | undefined>;
-  renameProjectHeading: (projectId: string, headingId: string, title: string) => Promise<void>;
-  moveProjectHeading: (projectId: string, headingId: string, direction: -1 | 1) => Promise<void>;
-  reorderProjectHeading: (projectId: string, fromIndex: number, toIndex: number) => Promise<void>;
-  deleteProjectHeading: (projectId: string, headingId: string) => Promise<void>;
+  deleteList: (id: string) => Promise<void>;
+  reorderLists: (fromIndex: number, toIndex: number) => Promise<void>;
+  addListHeading: (listId: string, title: string) => Promise<ListHeading | undefined>;
+  renameListHeading: (listId: string, headingId: string, title: string) => Promise<void>;
+  moveListHeading: (listId: string, headingId: string, direction: -1 | 1) => Promise<void>;
+  reorderListHeading: (listId: string, fromIndex: number, toIndex: number) => Promise<void>;
+  deleteListHeading: (listId: string, headingId: string) => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   refreshPermissions: () => Promise<void>;
   enableAlarmKit: () => Promise<void>;
@@ -138,124 +133,9 @@ interface TaskContextValue {
 
 const TaskContext = createContext<TaskContextValue | null>(null);
 
-function buildInitialData(): {
-  areas: AreaItem[];
-  projects: ProjectItem[];
-  tasks: TaskItem[];
-} {
-  const now = new Date();
-  const personalAreaId = generateUuid();
-  const workAreaId = generateUuid();
-  const tripProjectId = generateUuid();
-  const launchProjectId = generateUuid();
-
-  const areas: AreaItem[] = [
-    {
-      id: personalAreaId,
-      name: 'Personal',
-      icon: 'home',
-      color: '#5E5CE6',
-      createdAt: Date.now() - 300_000,
-    },
-    {
-      id: workAreaId,
-      name: 'Work',
-      icon: 'briefcase',
-      color: '#2F7CF6',
-      createdAt: Date.now() - 290_000,
-    },
-  ];
-
-  const projects: ProjectItem[] = [
-    {
-      id: tripProjectId,
-      name: 'Weekend Trip',
-      notes: 'Flights, packing, and airport shuttle',
-      areaId: personalAreaId,
-      createdAt: Date.now() - 250_000,
-    },
-    {
-      id: launchProjectId,
-      name: 'Q4 Launch',
-      notes: 'Final checks before release',
-      areaId: workAreaId,
-      createdAt: Date.now() - 240_000,
-    },
-  ];
-
-  const in45m = new Date(now.getTime() + 45 * 60 * 1000);
-  in45m.setSeconds(0, 0);
-
-  const tonight = new Date(now);
-  tonight.setHours(20, 0, 0, 0);
-  if (tonight.getTime() <= now.getTime() + 15 * 60 * 1000) {
-    tonight.setDate(tonight.getDate() + 1);
-  }
-
-  const tomorrowMorning = new Date(now);
-  tomorrowMorning.setDate(tomorrowMorning.getDate() + 1);
-  tomorrowMorning.setHours(7, 30, 0, 0);
-
-  const tasks: TaskItem[] = [
-    {
-      id: generateUuid(),
-      title: 'Take laundry out of the dryer',
-      completed: false,
-      createdAt: Date.now() - 120_000,
-      areaId: personalAreaId,
-      dueAt: in45m.getTime(),
-      alertMode: 'alarm',
-      snoozeMinutes: 9,
-      scheduledBackend: 'none',
-      detectedPhrase: 'in 45m',
-    },
-    {
-      id: generateUuid(),
-      title: 'Send flight confirmation to Alex',
-      completed: false,
-      createdAt: Date.now() - 60_000,
-      projectId: tripProjectId,
-      areaId: personalAreaId,
-      dueAt: tonight.getTime(),
-      alertMode: 'notification',
-      snoozeMinutes: 10,
-      scheduledBackend: 'none',
-      detectedPhrase: 'tonight',
-    },
-    {
-      id: generateUuid(),
-      title: 'Airport shuttle pickup',
-      notes: 'Terminal 2, north curb',
-      completed: false,
-      createdAt: Date.now() - 30_000,
-      projectId: tripProjectId,
-      areaId: personalAreaId,
-      dueAt: tomorrowMorning.getTime(),
-      alertMode: 'alarm',
-      snoozeMinutes: 9,
-      scheduledBackend: 'none',
-      detectedPhrase: 'tomorrow at 7:30am',
-    },
-    {
-      id: generateUuid(),
-      title: 'Review release checklist',
-      completed: false,
-      createdAt: Date.now() - 10_000,
-      projectId: launchProjectId,
-      areaId: workAreaId,
-      alertMode: 'none',
-      snoozeMinutes: 9,
-      scheduledBackend: 'none',
-    },
-  ];
-
-  return { areas, projects, tasks };
-}
-
 export function TaskProvider({ children }: { children: React.ReactNode }) {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
-  const [areas, setAreas] = useState<AreaItem[]>([]);
-  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [lists, setLists] = useState<ListItem[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [permissions, setPermissions] = useState<AlertPermissionState>({
     alarmKitSupported: false,
@@ -269,11 +149,8 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   const tasksRef = useRef<TaskItem[]>(tasks);
   tasksRef.current = tasks;
 
-  const areasRef = useRef<AreaItem[]>(areas);
-  areasRef.current = areas;
-
-  const projectsRef = useRef<ProjectItem[]>(projects);
-  projectsRef.current = projects;
+  const listsRef = useRef<ListItem[]>(lists);
+  listsRef.current = lists;
 
   const settingsRef = useRef<AppSettings>(settings);
   settingsRef.current = settings;
@@ -287,23 +164,46 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const persistAreas = useCallback(async (next: AreaItem[]) => {
-    setAreas(next);
+  const persistLists = useCallback(async (next: ListItem[]) => {
+    setLists(next);
     try {
-      await AsyncStorage.setItem(AREAS_STORAGE_KEY, JSON.stringify(next));
+      await AsyncStorage.setItem(LISTS_STORAGE_KEY, JSON.stringify(next));
     } catch {
       // Ignore storage write error
     }
   }, []);
 
-  const persistProjects = useCallback(async (next: ProjectItem[]) => {
-    setProjects(next);
+  const persistSettings = useCallback(async (next: AppSettings) => {
+    settingsRef.current = next;
+    setSettings(next);
     try {
-      await AsyncStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(next));
+      await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
     } catch {
       // Ignore storage write error
     }
   }, []);
+
+  const syncHomeGridListPin = useCallback(
+    async (listId: string, pinned: boolean) => {
+      const key = `list:${listId}`;
+      const currentOrder =
+        settingsRef.current.homeGridOrder ??
+        settingsRef.current.smartLists.map((s) => `smart:${s.id}`);
+      const hasKey = currentOrder.includes(key);
+      if (pinned && !hasKey) {
+        await persistSettings({
+          ...settingsRef.current,
+          homeGridOrder: [...currentOrder, key],
+        });
+      } else if (!pinned && hasKey) {
+        await persistSettings({
+          ...settingsRef.current,
+          homeGridOrder: currentOrder.filter((k) => k !== key),
+        });
+      }
+    },
+    [persistSettings]
+  );
 
   const refreshPermissions = useCallback(async () => {
     const state = await getAlertPermissions();
@@ -314,14 +214,13 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     (async () => {
       await initializeAlertSystem();
-      const [rawTasks, rawAreas, rawProjects, rawSettings, perms] =
-        await Promise.all([
-          AsyncStorage.getItem(TASKS_STORAGE_KEY),
-          AsyncStorage.getItem(AREAS_STORAGE_KEY),
-          AsyncStorage.getItem(PROJECTS_STORAGE_KEY),
-          AsyncStorage.getItem(SETTINGS_STORAGE_KEY),
-          getAlertPermissions(),
-        ]);
+      const [rawTasks, rawLists, rawSettings, perms] = await Promise.all([
+        AsyncStorage.getItem(TASKS_STORAGE_KEY),
+        AsyncStorage.getItem(LISTS_STORAGE_KEY),
+        AsyncStorage.getItem(SETTINGS_STORAGE_KEY),
+        getAlertPermissions(),
+        AsyncStorage.multiRemove(LEGACY_STORAGE_KEYS).catch(() => undefined),
+      ]);
 
       if (!active) return;
 
@@ -355,34 +254,14 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      const initial = buildInitialData();
-
-      if (rawAreas) {
+      if (rawLists) {
         try {
-          setAreas(JSON.parse(rawAreas));
+          setLists(JSON.parse(rawLists));
         } catch {
-          setAreas([]);
+          setLists([]);
         }
       } else {
-        setAreas(initial.areas);
-        await AsyncStorage.setItem(
-          AREAS_STORAGE_KEY,
-          JSON.stringify(initial.areas)
-        );
-      }
-
-      if (rawProjects) {
-        try {
-          setProjects(JSON.parse(rawProjects));
-        } catch {
-          setProjects([]);
-        }
-      } else {
-        setProjects(initial.projects);
-        await AsyncStorage.setItem(
-          PROJECTS_STORAGE_KEY,
-          JSON.stringify(initial.projects)
-        );
+        setLists([]);
       }
 
       if (rawTasks) {
@@ -392,11 +271,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
           setTasks([]);
         }
       } else {
-        setTasks(initial.tasks);
-        await AsyncStorage.setItem(
-          TASKS_STORAGE_KEY,
-          JSON.stringify(initial.tasks)
-        );
+        setTasks([]);
       }
 
       setPermissions(perms);
@@ -408,14 +283,10 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const resolveListName = useCallback((task: Pick<TaskItem, 'projectId' | 'areaId'>): string => {
-    if (task.projectId) {
-      const pr = projectsRef.current.find((p) => p.id === task.projectId);
-      if (pr) return pr.name;
-    }
-    if (task.areaId) {
-      const ar = areasRef.current.find((a) => a.id === task.areaId);
-      if (ar) return ar.name;
+  const resolveListName = useCallback((task: Pick<TaskItem, 'listId'>): string => {
+    if (task.listId) {
+      const list = listsRef.current.find((l) => l.id === task.listId);
+      if (list) return list.name;
     }
     return 'Inbox';
   }, []);
@@ -436,7 +307,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   );
 
   const triggerHaptic = useCallback((style: 'light' | 'medium' | 'success') => {
-    if (!settingsRef.current.hapticsEnabled) return;
+    if (Platform.OS === 'web' || !settingsRef.current.hapticsEnabled) return;
     if (style === 'success') {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } else if (style === 'medium') {
@@ -449,19 +320,13 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   const startDraftTask = useCallback(
     async (defaults?: {
       title?: string;
-      projectId?: string;
+      listId?: string;
       headingId?: string;
-      areaId?: string;
       dueAt?: number;
       hasTime?: boolean;
       insertBeforeTaskId?: string;
       insertAfterTaskId?: string;
     }): Promise<string> => {
-      const parentProject = defaults?.projectId
-        ? projectsRef.current.find((p) => p.id === defaults.projectId)
-        : undefined;
-      const resolvedAreaId = parentProject?.areaId ?? defaults?.areaId;
-
       const current = tasksRef.current;
       let createdAt = Date.now();
       let insertIndex = current.length;
@@ -494,9 +359,8 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         title: defaults?.title ?? '',
         completed: false,
         createdAt,
-        projectId: defaults?.projectId,
-        headingId: defaults?.projectId ? defaults?.headingId : undefined,
-        areaId: resolvedAreaId,
+        listId: defaults?.listId,
+        headingId: defaults?.listId ? defaults?.headingId : undefined,
         dueAt: defaults?.dueAt,
         hasTime: defaults?.dueAt ? (isDateOnly ? false : true) : undefined,
         alertMode: defaults?.dueAt
@@ -536,12 +400,6 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
           : 'none');
       const snoozeMinutes = input.snoozeMinutes ?? INITIAL_TASK_SNOOZE_MINUTES;
 
-      // Inherit areaId from parent project if projectId is set
-      const parentProject = input.projectId
-        ? projectsRef.current.find((p) => p.id === input.projectId)
-        : undefined;
-      const resolvedAreaId = parentProject?.areaId ?? input.areaId;
-
       const draft: TaskItem = {
         id: generateUuid(),
         title: input.title.trim(),
@@ -549,9 +407,8 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         checklist: input.checklist?.length ? input.checklist : undefined,
         completed: false,
         createdAt: Date.now(),
-        projectId: input.projectId,
-        headingId: input.projectId ? input.headingId : undefined,
-        areaId: resolvedAreaId,
+        listId: input.listId,
+        headingId: input.listId ? input.headingId : undefined,
         dueAt: input.dueAt,
         hasTime: input.dueAt ? (isDateOnly ? false : true) : undefined,
         alertMode,
@@ -584,30 +441,19 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       const existing = tasksRef.current.find((t) => t.id === id);
       if (!existing) return;
 
-      const nextProjectId =
-        'projectId' in patch ? patch.projectId : existing.projectId;
-      const projectChanged =
-        'projectId' in patch && patch.projectId !== existing.projectId;
-      const nextHeadingId = projectChanged
+      const nextListId = 'listId' in patch ? patch.listId : existing.listId;
+      const listChanged = 'listId' in patch && patch.listId !== existing.listId;
+      const nextHeadingId = listChanged
         ? patch.headingId
         : 'headingId' in patch
           ? patch.headingId
           : existing.headingId;
-      const parentProject = nextProjectId
-        ? projectsRef.current.find((p) => p.id === nextProjectId)
-        : undefined;
-      const nextAreaId = parentProject
-        ? parentProject.areaId
-        : 'areaId' in patch
-          ? patch.areaId
-          : existing.areaId;
 
       const updatedDraft: TaskItem = {
         ...existing,
         ...patch,
-        projectId: nextProjectId,
-        headingId: nextProjectId ? nextHeadingId : undefined,
-        areaId: nextAreaId,
+        listId: nextListId,
+        headingId: nextListId ? nextHeadingId : undefined,
         title: patch.title !== undefined ? patch.title.trim() : existing.title,
       };
 
@@ -662,7 +508,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       const updated: TaskItem = options.hasHeadingChange
         ? {
             ...existing,
-            headingId: existing.projectId ? options.headingId : undefined,
+            headingId: existing.listId ? options.headingId : undefined,
           }
         : existing;
 
@@ -851,246 +697,200 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     triggerHaptic('light');
   }, [persistTasks, triggerHaptic]);
 
-  // Areas CRUD
-  const addArea = useCallback(
+  // Lists CRUD
+  const addList = useCallback(
     async (
-      input: string | { name: string; icon?: string; color?: string }
-    ): Promise<AreaItem> => {
+      input: string | { name: string; notes?: string; icon?: string; color?: string; pinned?: boolean }
+    ): Promise<ListItem> => {
       const data = typeof input === 'string' ? { name: input } : input;
-      const area: AreaItem = {
+      const list: ListItem = {
         id: generateUuid(),
         name: data.name.trim(),
+        notes: data.notes?.trim() || undefined,
         icon: data.icon,
         color: data.color,
+        pinned: data.pinned ? true : undefined,
         createdAt: Date.now(),
       };
-      await persistAreas([...areasRef.current, area]);
+      await persistLists([...listsRef.current, list]);
+      if (list.pinned) {
+        await syncHomeGridListPin(list.id, true);
+      }
       triggerHaptic('light');
-      return area;
+      return list;
     },
-    [persistAreas, triggerHaptic]
+    [persistLists, syncHomeGridListPin, triggerHaptic]
   );
 
-  const updateArea = useCallback(
+  const updateList = useCallback(
     async (
       id: string,
-      patch: string | { name?: string; icon?: string; color?: string }
+      patch: string | { name?: string; notes?: string; icon?: string; color?: string; pinned?: boolean }
     ) => {
       const data = typeof patch === 'string' ? { name: patch } : patch;
-      const next = areasRef.current.map((a) =>
-        a.id === id
+      const next = listsRef.current.map((l) =>
+        l.id === id
           ? {
-              ...a,
+              ...l,
               ...data,
-              name: data.name !== undefined ? data.name.trim() : a.name,
+              name: data.name !== undefined ? data.name.trim() : l.name,
             }
-          : a
+          : l
       );
-      await persistAreas(next);
+      await persistLists(next);
+
+      if (data.pinned !== undefined) {
+        await syncHomeGridListPin(id, Boolean(data.pinned));
+      }
     },
-    [persistAreas]
+    [persistLists, syncHomeGridListPin]
   );
 
-  const deleteArea = useCallback(
+  const deleteList = useCallback(
     async (id: string) => {
-      // Detach projects and tasks from deleted area rather than destroying them
-      const nextAreas = areasRef.current.filter((a) => a.id !== id);
-      const nextProjects = projectsRef.current.map((p) =>
-        p.areaId === id ? { ...p, areaId: undefined } : p
-      );
+      const nextLists = listsRef.current.filter((l) => l.id !== id);
       const nextTasks = tasksRef.current.map((t) =>
-        t.areaId === id ? { ...t, areaId: undefined } : t
+        t.listId === id ? { ...t, listId: undefined, headingId: undefined } : t
       );
       await Promise.all([
-        persistAreas(nextAreas),
-        persistProjects(nextProjects),
+        persistLists(nextLists),
         persistTasks(nextTasks),
+        syncHomeGridListPin(id, false),
       ]);
       triggerHaptic('light');
     },
-    [persistAreas, persistProjects, persistTasks, triggerHaptic]
+    [persistLists, persistTasks, syncHomeGridListPin, triggerHaptic]
   );
 
-  // Projects CRUD
-  const addProject = useCallback(
-    async (input: {
-      name: string;
-      notes?: string;
-      areaId?: string;
-    }): Promise<ProjectItem> => {
-      const project: ProjectItem = {
-        id: generateUuid(),
-        name: input.name.trim(),
-        notes: input.notes?.trim() || undefined,
-        areaId: input.areaId,
-        createdAt: Date.now(),
-      };
-      await persistProjects([...projectsRef.current, project]);
-      triggerHaptic('light');
-      return project;
-    },
-    [persistProjects, triggerHaptic]
-  );
-
-  const updateProject = useCallback(
-    async (
-      id: string,
-      patch: {
-        name?: string;
-        notes?: string;
-        areaId?: string | undefined;
-        completed?: boolean;
-      }
-    ) => {
-      const nextProjects = projectsRef.current.map((p) =>
-        p.id === id
-          ? {
-              ...p,
-              ...patch,
-              name: patch.name !== undefined ? patch.name.trim() : p.name,
-            }
-          : p
-      );
-      await persistProjects(nextProjects);
-
-      // Sync areaId onto tasks belonging to this project
-      if ('areaId' in patch) {
-        const nextTasks = tasksRef.current.map((t) =>
-          t.projectId === id ? { ...t, areaId: patch.areaId } : t
-        );
-        await persistTasks(nextTasks);
-      }
-    },
-    [persistProjects, persistTasks]
-  );
-
-  const deleteProject = useCallback(
-    async (id: string) => {
-      const nextProjects = projectsRef.current.filter((p) => p.id !== id);
-      const nextTasks = tasksRef.current.map((t) =>
-        t.projectId === id ? { ...t, projectId: undefined, headingId: undefined } : t
-      );
-      await Promise.all([persistProjects(nextProjects), persistTasks(nextTasks)]);
-      triggerHaptic('light');
-    },
-    [persistProjects, persistTasks, triggerHaptic]
-  );
-
-  const addProjectHeading = useCallback(
-    async (projectId: string, title: string): Promise<ProjectHeading | undefined> => {
-      const trimmed = title.trim();
-      if (!trimmed) return undefined;
-      const heading: ProjectHeading = {
-        id: generateUuid(),
-        title: trimmed,
-      };
-      const nextProjects = projectsRef.current.map((pr) =>
-        pr.id === projectId
-          ? { ...pr, headings: [...(pr.headings ?? []), heading] }
-          : pr
-      );
-      await persistProjects(nextProjects);
-      triggerHaptic('light');
-      return heading;
-    },
-    [persistProjects, triggerHaptic]
-  );
-
-  const renameProjectHeading = useCallback(
-    async (projectId: string, headingId: string, title: string) => {
-      const trimmed = title.trim();
-      if (!trimmed) return;
-      const nextProjects = projectsRef.current.map((pr) =>
-        pr.id === projectId
-          ? {
-              ...pr,
-              headings: (pr.headings ?? []).map((h) =>
-                h.id === headingId ? { ...h, title: trimmed } : h
-              ),
-            }
-          : pr
-      );
-      await persistProjects(nextProjects);
-    },
-    [persistProjects]
-  );
-
-  const moveProjectHeading = useCallback(
-    async (projectId: string, headingId: string, direction: -1 | 1) => {
-      const project = projectsRef.current.find((pr) => pr.id === projectId);
-      if (!project?.headings) return;
-      const idx = project.headings.findIndex((h) => h.id === headingId);
-      const target = idx + direction;
-      if (idx === -1 || target < 0 || target >= project.headings.length) return;
-      const reordered = [...project.headings];
-      const [moved] = reordered.splice(idx, 1);
-      reordered.splice(target, 0, moved);
-      const nextProjects = projectsRef.current.map((pr) =>
-        pr.id === projectId ? { ...pr, headings: reordered } : pr
-      );
-      await persistProjects(nextProjects);
-      triggerHaptic('light');
-    },
-    [persistProjects, triggerHaptic]
-  );
-
-  const reorderProjectHeading = useCallback(
-    async (projectId: string, fromIndex: number, toIndex: number) => {
-      const project = projectsRef.current.find((pr) => pr.id === projectId);
-      if (!project?.headings) return;
+  const reorderLists = useCallback(
+    async (fromIndex: number, toIndex: number) => {
+      const current = listsRef.current;
       if (
         fromIndex === toIndex ||
         fromIndex < 0 ||
         toIndex < 0 ||
-        fromIndex >= project.headings.length ||
-        toIndex >= project.headings.length
+        fromIndex >= current.length ||
+        toIndex >= current.length
       ) {
         return;
       }
-      const reordered = [...project.headings];
-      const [moved] = reordered.splice(fromIndex, 1);
-      reordered.splice(toIndex, 0, moved);
-      const nextProjects = projectsRef.current.map((pr) =>
-        pr.id === projectId ? { ...pr, headings: reordered } : pr
-      );
-      await persistProjects(nextProjects);
+      const next = [...current];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      await persistLists(next);
       triggerHaptic('light');
     },
-    [persistProjects, triggerHaptic]
+    [persistLists, triggerHaptic]
   );
 
-  const deleteProjectHeading = useCallback(
-    async (projectId: string, headingId: string) => {
-      const nextProjects = projectsRef.current.map((pr) =>
-        pr.id === projectId
+  const addListHeading = useCallback(
+    async (listId: string, title: string): Promise<ListHeading | undefined> => {
+      const trimmed = title.trim();
+      if (!trimmed) return undefined;
+      const heading: ListHeading = {
+        id: generateUuid(),
+        title: trimmed,
+      };
+      const nextLists = listsRef.current.map((l) =>
+        l.id === listId
+          ? { ...l, headings: [...(l.headings ?? []), heading] }
+          : l
+      );
+      await persistLists(nextLists);
+      triggerHaptic('light');
+      return heading;
+    },
+    [persistLists, triggerHaptic]
+  );
+
+  const renameListHeading = useCallback(
+    async (listId: string, headingId: string, title: string) => {
+      const trimmed = title.trim();
+      if (!trimmed) return;
+      const nextLists = listsRef.current.map((l) =>
+        l.id === listId
           ? {
-              ...pr,
-              headings: (pr.headings ?? []).filter((h) => h.id !== headingId),
+              ...l,
+              headings: (l.headings ?? []).map((h) =>
+                h.id === headingId ? { ...h, title: trimmed } : h
+              ),
             }
-          : pr
+          : l
+      );
+      await persistLists(nextLists);
+    },
+    [persistLists]
+  );
+
+  const moveListHeading = useCallback(
+    async (listId: string, headingId: string, direction: -1 | 1) => {
+      const list = listsRef.current.find((l) => l.id === listId);
+      if (!list?.headings) return;
+      const idx = list.headings.findIndex((h) => h.id === headingId);
+      const target = idx + direction;
+      if (idx === -1 || target < 0 || target >= list.headings.length) return;
+      const reordered = [...list.headings];
+      const [moved] = reordered.splice(idx, 1);
+      reordered.splice(target, 0, moved);
+      const nextLists = listsRef.current.map((l) =>
+        l.id === listId ? { ...l, headings: reordered } : l
+      );
+      await persistLists(nextLists);
+      triggerHaptic('light');
+    },
+    [persistLists, triggerHaptic]
+  );
+
+  const reorderListHeading = useCallback(
+    async (listId: string, fromIndex: number, toIndex: number) => {
+      const list = listsRef.current.find((l) => l.id === listId);
+      if (!list?.headings) return;
+      if (
+        fromIndex === toIndex ||
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= list.headings.length ||
+        toIndex >= list.headings.length
+      ) {
+        return;
+      }
+      const reordered = [...list.headings];
+      const [moved] = reordered.splice(fromIndex, 1);
+      reordered.splice(toIndex, 0, moved);
+      const nextLists = listsRef.current.map((l) =>
+        l.id === listId ? { ...l, headings: reordered } : l
+      );
+      await persistLists(nextLists);
+      triggerHaptic('light');
+    },
+    [persistLists, triggerHaptic]
+  );
+
+  const deleteListHeading = useCallback(
+    async (listId: string, headingId: string) => {
+      const nextLists = listsRef.current.map((l) =>
+        l.id === listId
+          ? {
+              ...l,
+              headings: (l.headings ?? []).filter((h) => h.id !== headingId),
+            }
+          : l
       );
       const nextTasks = tasksRef.current.map((t) =>
-        t.projectId === projectId && t.headingId === headingId
+        t.listId === listId && t.headingId === headingId
           ? { ...t, headingId: undefined }
           : t
       );
-      await Promise.all([persistProjects(nextProjects), persistTasks(nextTasks)]);
+      await Promise.all([persistLists(nextLists), persistTasks(nextTasks)]);
       triggerHaptic('light');
     },
-    [persistProjects, persistTasks, triggerHaptic]
+    [persistLists, persistTasks, triggerHaptic]
   );
 
   const updateSettings = useCallback(
     async (patch: Partial<AppSettings>) => {
       const prevAllDay = settingsRef.current.defaultAllDayMinutes;
-      const next = { ...settingsRef.current, ...patch };
-      settingsRef.current = next;
-      setSettings(next);
-      try {
-        await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage error
-      }
+      await persistSettings({ ...settingsRef.current, ...patch });
 
       // Reschedule open date-only tasks when default all-day notification time changes
       if (
@@ -1118,7 +918,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         await persistTasks(updatedTasks);
       }
     },
-    [persistTasks, resolveFireAt, resolveListName]
+    [persistSettings, persistTasks, resolveFireAt, resolveListName]
   );
 
   const enableAlarmKit = useCallback(async () => {
@@ -1157,6 +957,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     const responseSub = Notifications.addNotificationResponseReceivedListener(
       handleNotificationResponse
     );
@@ -1187,7 +988,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
 
   // Handle cold-start notification taps (e.g. tapping Snooze when the app was closed)
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || Platform.OS === 'web') return;
     const last = Notifications.getLastNotificationResponse();
     if (last) {
       handleNotificationResponse(last);
@@ -1196,7 +997,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
 
   // Sync any tasks checked off directly from a Live Activity button + keep active snoozes synced
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || Platform.OS !== 'ios') return;
     const syncFromNative = async () => {
       const completedIds = await RouseAlarmKit.consumePendingCompletedTaskIds();
       if (completedIds.length > 0) {
@@ -1264,8 +1065,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<TaskContextValue>(
     () => ({
       tasks,
-      areas,
-      projects,
+      lists,
       settings,
       permissions,
       loaded,
@@ -1284,17 +1084,15 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       restoreTask,
       emptyDeleted,
       clearCompleted,
-      addArea,
-      updateArea,
-      deleteArea,
-      addProject,
-      updateProject,
-      deleteProject,
-      addProjectHeading,
-      renameProjectHeading,
-      moveProjectHeading,
-      reorderProjectHeading,
-      deleteProjectHeading,
+      addList,
+      updateList,
+      deleteList,
+      reorderLists,
+      addListHeading,
+      renameListHeading,
+      moveListHeading,
+      reorderListHeading,
+      deleteListHeading,
       updateSettings,
       refreshPermissions,
       enableAlarmKit,
@@ -1302,8 +1100,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       tasks,
-      areas,
-      projects,
+      lists,
       settings,
       permissions,
       loaded,
@@ -1321,17 +1118,15 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       restoreTask,
       emptyDeleted,
       clearCompleted,
-      addArea,
-      updateArea,
-      deleteArea,
-      addProject,
-      updateProject,
-      deleteProject,
-      addProjectHeading,
-      renameProjectHeading,
-      moveProjectHeading,
-      reorderProjectHeading,
-      deleteProjectHeading,
+      addList,
+      updateList,
+      deleteList,
+      reorderLists,
+      addListHeading,
+      renameListHeading,
+      moveListHeading,
+      reorderListHeading,
+      deleteListHeading,
       updateSettings,
       refreshPermissions,
       enableAlarmKit,

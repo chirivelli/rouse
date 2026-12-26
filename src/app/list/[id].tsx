@@ -1,4 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -16,6 +15,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AppIcon } from '../../components/AppIcon';
 import {
   CircleButton,
   GlassMenuButton,
@@ -25,46 +25,46 @@ import {
   useDropHeadingRegistration,
 } from '../../components/Chrome';
 import { EmptyState } from '../../components/EmptyState';
-import { ProjectRing } from '../../components/ProjectRing';
+import { ListEditorModal } from '../../components/ListEditorModal';
+import { ListIcon } from '../../components/ListIcon';
 import { TaskRow } from '../../components/TaskRow';
 import { useTasks } from '../../store/taskStore';
 import { depth, type Palette, usePalette } from '../../theme/theme';
-import type { ProjectHeading } from '../../types/task';
-import { projectProgress } from '../../utils/groups';
+import type { ListHeading } from '../../types/task';
 import { useSessionCompleted } from '../../utils/useSessionCompleted';
 
-type ProjectFilter = 'pending' | 'completed' | 'all';
+type ListFilter = 'pending' | 'completed' | 'all';
 
-const FILTER_OPTIONS: { key: ProjectFilter; label: string }[] = [
+const FILTER_OPTIONS: { key: ListFilter; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'pending', label: 'Pending' },
   { key: 'completed', label: 'Completed' },
 ];
 
-export default function ProjectScreen() {
+export default function ListScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const p = usePalette();
   const s = useMemo(() => makeStyles(p), [p]);
   const insets = useSafeAreaInsets();
   const {
     tasks,
-    projects,
-    areas,
+    lists,
     startDraftTask,
     moveTask,
     toggleComplete,
     snoozeTask,
-    updateProject,
-    deleteProject,
-    addProjectHeading,
-    renameProjectHeading,
-    moveProjectHeading,
-    reorderProjectHeading,
-    deleteProjectHeading,
+    updateList,
+    deleteList,
+    addListHeading,
+    renameListHeading,
+    moveListHeading,
+    reorderListHeading,
+    deleteListHeading,
   } = useTasks();
 
-  const [filter, setFilter] = useState<ProjectFilter>('all');
+  const [filter, setFilter] = useState<ListFilter>('all');
   const [focusHeadingId, setFocusHeadingId] = useState<string | null>(null);
+  const [editorVisible, setEditorVisible] = useState(false);
   const { retainedIds, handleToggle, clearRetained } = useSessionCompleted();
 
   // Collapsible Things 3 heading drag-and-drop state
@@ -102,46 +102,41 @@ export default function ProjectScreen() {
   const hasHeadingSlotPosRef = useRef(false);
   const pendingHeadingCommitResetRef = useRef(false);
 
-  const project = useMemo(() => projects.find((pr) => pr.id === id), [projects, id]);
-  const [draftName, setDraftName] = useState(project?.name ?? '');
-  const [draftNotes, setDraftNotes] = useState(project?.notes ?? '');
+  const list = useMemo(() => lists.find((l) => l.id === id), [lists, id]);
+  const [draftName, setDraftName] = useState(list?.name ?? '');
+  const [draftNotes, setDraftNotes] = useState(list?.notes ?? '');
 
   useEffect(() => {
-    setDraftName(project?.name ?? '');
-  }, [project?.id, project?.name]);
+    setDraftName(list?.name ?? '');
+  }, [list?.id, list?.name]);
 
   useEffect(() => {
-    setDraftNotes(project?.notes ?? '');
-  }, [project?.id, project?.notes]);
-  const area = useMemo(
-    () => (project?.areaId ? areas.find((a) => a.id === project.areaId) : undefined),
-    [project?.areaId, areas]
-  );
+    setDraftNotes(list?.notes ?? '');
+  }, [list?.id, list?.notes]);
 
-  const headings = project?.headings ?? [];
+  const headings = list?.headings ?? [];
 
-  const { unheadedTasks, tasksByHeading, progress, totalProjectTasks } = useMemo(() => {
-    const projectTasks = tasks.filter((t) => t.projectId === id && !t.deletedAt);
-    const visible = projectTasks.filter((t) => {
+  const { unheadedTasks, tasksByHeading, totalListTasks } = useMemo(() => {
+    const listTasks = tasks.filter((t) => t.listId === id && !t.deletedAt);
+    const visible = listTasks.filter((t) => {
       if (filter === 'all') return true;
       if (filter === 'completed') return t.completed || retainedIds.has(t.id);
       return !t.completed || retainedIds.has(t.id);
     });
 
-    const headingIds = new Set((project?.headings ?? []).map((h) => h.id));
+    const headingIds = new Set((list?.headings ?? []).map((h) => h.id));
     const unheaded = visible.filter((t) => !t.headingId || !headingIds.has(t.headingId));
     const byHeading: Record<string, typeof visible> = {};
-    for (const h of project?.headings ?? []) {
+    for (const h of list?.headings ?? []) {
       byHeading[h.id] = visible.filter((t) => t.headingId === h.id);
     }
 
     return {
       unheadedTasks: unheaded,
       tasksByHeading: byHeading,
-      progress: projectProgress(tasks, id),
-      totalProjectTasks: projectTasks.length,
+      totalListTasks: listTasks.length,
     };
-  }, [tasks, id, project?.headings, filter, retainedIds]);
+  }, [tasks, id, list?.headings, filter, retainedIds]);
 
   const resetHeadingDrag = useCallback(
     (immediateCommit: boolean) => {
@@ -194,12 +189,12 @@ export default function ProjectScreen() {
 
   const headingsRef = useRef(headings);
   headingsRef.current = headings;
-  const projectIdRef = useRef(project?.id);
-  projectIdRef.current = project?.id;
+  const listIdRef = useRef(list?.id);
+  listIdRef.current = list?.id;
 
   const beginHeadingDrag = useCallback(
     (
-      heading: ProjectHeading,
+      heading: ListHeading,
       index: number,
       headerNode: React.ComponentRef<typeof View> | null
     ) => {
@@ -216,7 +211,6 @@ export default function ProjectScreen() {
       headingDragStartYRef.current = null;
       hasHeadingSlotPosRef.current = false;
 
-      // Measure header + all heading blocks before collapsing tasks so we can compute exact post-collapse bounds
       headerNode.measureInWindow((_hx, hy, _hw, hh) => {
         if (!headingDragActiveRef.current) return;
         const headerH = hh > 0 ? hh : 36;
@@ -378,12 +372,12 @@ export default function ProjectScreen() {
     onRelease: () => {
       const fromIdx = headingDragFromIdxRef.current;
       const toIdx = headingDragTargetIdxRef.current;
-      const projId = projectIdRef.current;
-      const moved = Boolean(projId && fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx);
+      const currentListId = listIdRef.current;
+      const moved = Boolean(currentListId && fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx);
 
-      if (moved && projId) {
+      if (moved && currentListId) {
         LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-        void reorderProjectHeading(projId, fromIdx, toIdx);
+        void reorderListHeading(currentListId, fromIdx, toIdx);
         resetHeadingDrag(true);
       } else {
         resetHeadingDrag(false);
@@ -410,63 +404,76 @@ export default function ProjectScreen() {
     []
   );
 
-  if (!project) {
+  if (!list) {
     return (
       <Screen fab={false}>
-        <EmptyState title="Project not found" copy="It may have been deleted." />
+        <EmptyState title="List not found" copy="It may have been deleted." />
       </Screen>
     );
   }
 
-  const commitProjectName = () => {
+  const commitListName = () => {
     const trimmed = draftName.trim();
     if (!trimmed) {
-      setDraftName(project.name);
+      setDraftName(list.name);
       return;
     }
-    if (trimmed !== project.name) {
-      void updateProject(project.id, { name: trimmed });
+    if (trimmed !== list.name) {
+      void updateList(list.id, { name: trimmed });
     }
   };
 
-  const commitProjectNotes = () => {
+  const commitListNotes = () => {
     const trimmed = draftNotes.trim() || undefined;
-    if (trimmed !== project.notes) {
-      void updateProject(project.id, { notes: trimmed });
+    if (trimmed !== list.notes) {
+      void updateList(list.id, { notes: trimmed });
     }
   };
 
   const createInlineHeading = () => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     void (async () => {
-      const created = await addProjectHeading(project.id, 'New Heading');
+      const created = await addListHeading(list.id, 'New Heading');
       if (created) {
         setFocusHeadingId(created.id);
       }
     })();
   };
 
-  const projectMenuItems: GlassMenuItem[] = [
+  const listMenuItems: GlassMenuItem[] = [
+    {
+      label: list.pinned ? 'Unpin List' : 'Pin List',
+      icon: list.pinned ? 'pin.slash' : 'pin',
+      onPress: () => {
+        void Haptics.selectionAsync();
+        void updateList(list.id, { pinned: !list.pinned });
+      },
+    },
     {
       label: 'New Heading',
-      icon: 'text-outline',
+      icon: 'textformat',
       onPress: createInlineHeading,
     },
     {
-      label: 'Delete Project',
-      icon: 'trash-outline',
+      label: 'Customize List',
+      icon: 'paintpalette',
+      onPress: () => setEditorVisible(true),
+    },
+    {
+      label: 'Delete List',
+      icon: 'trash',
       destructive: true,
       onPress: () => {
         Alert.alert(
-          'Delete Project?',
-          'Tasks inside will be kept in your lists without this project.',
+          'Delete List?',
+          'Tasks inside will be moved to your Inbox.',
           [
             { text: 'Cancel', style: 'cancel' },
             {
               text: 'Delete',
               style: 'destructive',
               onPress: async () => {
-                await deleteProject(project.id);
+                await deleteList(list.id);
                 router.back();
               },
             },
@@ -476,16 +483,16 @@ export default function ProjectScreen() {
     },
   ];
 
-  const buildHeadingMenuItems = (heading: ProjectHeading, index: number): GlassMenuItem[] => {
+  const buildHeadingMenuItems = (heading: ListHeading, index: number): GlassMenuItem[] => {
     const items: GlassMenuItem[] = [
       {
         label: 'New To-Do',
-        icon: 'add-circle-outline',
-        onPress: () => void startDraftTask({ projectId: project.id, headingId: heading.id }),
+        icon: 'plus.circle',
+        onPress: () => void startDraftTask({ listId: list.id, headingId: heading.id }),
       },
       {
         label: 'Rename Heading',
-        icon: 'pencil-outline',
+        icon: 'pencil',
         onPress: () => setFocusHeadingId(heading.id),
       },
     ];
@@ -493,37 +500,37 @@ export default function ProjectScreen() {
     if (index > 0) {
       items.push({
         label: 'Move Up',
-        icon: 'arrow-up-outline',
+        icon: 'arrow.up',
         onPress: () => {
           LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-          void moveProjectHeading(project.id, heading.id, -1);
+          void moveListHeading(list.id, heading.id, -1);
         },
       });
     }
     if (index < headings.length - 1) {
       items.push({
         label: 'Move Down',
-        icon: 'arrow-down-outline',
+        icon: 'arrow.down',
         onPress: () => {
           LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-          void moveProjectHeading(project.id, heading.id, 1);
+          void moveListHeading(list.id, heading.id, 1);
         },
       });
     }
     items.push({
       label: 'Delete Heading',
-      icon: 'trash-outline',
+      icon: 'trash',
       destructive: true,
       onPress: () => {
         LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-        void deleteProjectHeading(project.id, heading.id);
+        void deleteListHeading(list.id, heading.id);
       },
     });
 
     return items;
   };
 
-  const selectFilter = (next: ProjectFilter) => {
+  const selectFilter = (next: ListFilter) => {
     if (next === filter) return;
     void Haptics.selectionAsync();
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -531,7 +538,7 @@ export default function ProjectScreen() {
     setFilter(next);
   };
 
-  const toggleProjectTask = (taskId: string, currentlyCompleted: boolean) => {
+  const toggleListTask = (taskId: string, currentlyCompleted: boolean) => {
     if (filter === 'all') {
       void toggleComplete(taskId);
       return;
@@ -545,8 +552,8 @@ export default function ProjectScreen() {
 
   return (
     <Screen
-      onAdd={() => void startDraftTask({ projectId: project.id })}
-      dropDefaults={{ projectId: project.id }}
+      onAdd={() => void startDraftTask({ listId: list.id })}
+      dropDefaults={{ listId: list.id }}
       allowDropAboveFirstHeading
       onTaskDrop={(task, slot) => {
         void moveTask(task.id, {
@@ -562,148 +569,154 @@ export default function ProjectScreen() {
           contentContainerStyle={s.scroll}
           scrollEnabled={!draggingHeading}
         >
-        <View style={s.topBar}>
-          <CircleButton icon="chevron-back" label="Back" onPress={() => router.back()} />
-          <GlassMenuButton items={projectMenuItems} label="Project options" />
-        </View>
+          <View style={s.topBar}>
+            <CircleButton icon="chevron.left" label="Back" onPress={() => router.back()} />
+            <GlassMenuButton items={listMenuItems} label="List options" />
+          </View>
 
-        <View style={s.header}>
-          <View style={s.titleRow}>
-            <ProjectRing progress={progress.ratio} size={26} color={p.blue} />
+          <View style={s.header}>
+            <View style={s.titleRow}>
+              <Pressable
+                onPress={() => setEditorVisible(true)}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Customize list icon and color"
+                style={({ pressed }) => [pressed && { opacity: 0.7 }]}
+              >
+                <ListIcon icon={list.icon} color={list.color} size={32} />
+              </Pressable>
+              <TextInput
+                value={draftName}
+                onChangeText={setDraftName}
+                onBlur={commitListName}
+                onSubmitEditing={commitListName}
+                placeholder="List Name"
+                placeholderTextColor={p.inkTertiary}
+                returnKeyType="done"
+                style={s.titleInput}
+              />
+            </View>
             <TextInput
-              value={draftName}
-              onChangeText={setDraftName}
-              onBlur={commitProjectName}
-              onSubmitEditing={commitProjectName}
-              placeholder="Project Name"
+              value={draftNotes}
+              onChangeText={setDraftNotes}
+              onBlur={commitListNotes}
+              placeholder="Notes"
               placeholderTextColor={p.inkTertiary}
-              returnKeyType="done"
-              style={s.titleInput}
+              multiline
+              style={s.notesInput}
             />
           </View>
-          {area ? <Text style={s.areaTag}>{area.name}</Text> : null}
-          <TextInput
-            value={draftNotes}
-            onChangeText={setDraftNotes}
-            onBlur={commitProjectNotes}
-            placeholder="Notes"
-            placeholderTextColor={p.inkTertiary}
-            multiline
-            style={s.notesInput}
-          />
-        </View>
 
-        {/* Things 3 style top filter pills: Pending · Completed · All */}
-        {totalProjectTasks > 0 && (
-          <View style={s.filterBar}>
-            {FILTER_OPTIONS.map((opt) => {
-              const active = filter === opt.key;
-              return (
-                <Pressable
-                  key={opt.key}
-                  onPress={() => selectFilter(opt.key)}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: active }}
-                  style={({ pressed }) => [
-                    s.filterPill,
-                    active && s.filterPillActive,
-                    pressed && { opacity: 0.7 },
-                  ]}
-                >
-                  <Text style={[s.filterText, active && s.filterTextActive]}>
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
+          {totalListTasks > 0 && (
+            <View style={s.filterBar}>
+              {FILTER_OPTIONS.map((opt) => {
+                const active = filter === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => selectFilter(opt.key)}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                    style={({ pressed }) => [
+                      s.filterPill,
+                      active && s.filterPillActive,
+                      pressed && { opacity: 0.7 },
+                    ]}
+                  >
+                    <Text style={[s.filterText, active && s.filterTextActive]}>
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
 
-        {!hasAnyContent ? (
-          <EmptyState
-            title={
-              filter === 'completed'
-                ? 'No completed tasks yet'
-                : 'No tasks yet'
-            }
-            copy={
-              filter === 'completed'
-                ? 'Tasks you check off in this project appear here.'
-                : 'Tap + to add a to-do, or ••• to add a heading section.'
-            }
-          />
-        ) : (
-          <View style={s.list}>
-            {unheadedTasks.map((t) => (
-              <TaskRow
-                key={t.id}
-                task={t}
-                hideContext
-                showDate
-                onToggle={() => toggleProjectTask(t.id, t.completed)}
-                onPress={() => router.push({ pathname: '/task/[id]', params: { id: t.id } })}
-                onSnooze={() => void snoozeTask(t.id)}
-              />
-            ))}
+          {!hasAnyContent ? (
+            <EmptyState
+              title={
+                filter === 'completed'
+                  ? 'No completed tasks yet'
+                  : 'No tasks yet'
+              }
+              copy={
+                filter === 'completed'
+                  ? 'Tasks you check off in this list appear here.'
+                  : 'Tap + to add a to-do, or ••• to add a heading section.'
+              }
+            />
+          ) : (
+            <View style={s.list}>
+              {unheadedTasks.map((t) => (
+                <TaskRow
+                  key={t.id}
+                  task={t}
+                  hideContext
+                  showDate
+                  onToggle={() => toggleListTask(t.id, t.completed)}
+                  onPress={() => router.push({ pathname: '/task/[id]', params: { id: t.id } })}
+                  onSnooze={() => void snoozeTask(t.id)}
+                />
+              ))}
 
-            {headings.map((h, idx) => {
-              const items = tasksByHeading[h.id] ?? [];
-              if (filter === 'completed' && items.length === 0) return null;
-              const isDraggedHeading = draggingHeading?.id === h.id;
-              const blockShiftY = getHeadingShift(h.id);
-              return (
-                <Animated.View
-                  key={h.id}
-                  ref={(node) => {
-                    if (node) headingBlockRefs.current.set(h.id, node);
-                    else headingBlockRefs.current.delete(h.id);
-                  }}
-                  collapsable={false}
-                  style={[
-                    s.headingBlock,
-                    { transform: [{ translateY: blockShiftY }] },
-                  ]}
-                >
-                  <ProjectHeadingRow
-                    heading={h}
-                    isEditing={focusHeadingId === h.id}
-                    isDragged={isDraggedHeading}
-                    canDrag={headings.length > 1}
-                    onStartEdit={() => setFocusHeadingId(h.id)}
-                    onEndEdit={() => {
-                      if (focusHeadingId === h.id) setFocusHeadingId(null);
+              {headings.map((h, idx) => {
+                const items = tasksByHeading[h.id] ?? [];
+                if (filter === 'completed' && items.length === 0) return null;
+                const isDraggedHeading = draggingHeading?.id === h.id;
+                const blockShiftY = getHeadingShift(h.id);
+                return (
+                  <Animated.View
+                    key={h.id}
+                    ref={(node) => {
+                      if (node) headingBlockRefs.current.set(h.id, node);
+                      else headingBlockRefs.current.delete(h.id);
                     }}
-                    onRename={(nextTitle) => {
-                      if (focusHeadingId === h.id) setFocusHeadingId(null);
-                      void renameProjectHeading(project.id, h.id, nextTitle);
-                    }}
-                    onDragStart={(node) => beginHeadingDrag(h, idx, node)}
-                    onDragPressOut={endHeadingDragIfUnclaimed}
-                    menuItems={buildHeadingMenuItems(h, idx)}
-                    styles={s}
-                    iconColor={p.blueHeading}
-                    placeholderColor={p.inkTertiary}
-                  />
+                    collapsable={false}
+                    style={[
+                      s.headingBlock,
+                      { transform: [{ translateY: blockShiftY }] },
+                    ]}
+                  >
+                    <ListHeadingRow
+                      heading={h}
+                      isEditing={focusHeadingId === h.id}
+                      isDragged={isDraggedHeading}
+                      canDrag={headings.length > 1}
+                      onStartEdit={() => setFocusHeadingId(h.id)}
+                      onEndEdit={() => {
+                        if (focusHeadingId === h.id) setFocusHeadingId(null);
+                      }}
+                      onRename={(nextTitle) => {
+                        if (focusHeadingId === h.id) setFocusHeadingId(null);
+                        void renameListHeading(list.id, h.id, nextTitle);
+                      }}
+                      onDragStart={(node) => beginHeadingDrag(h, idx, node)}
+                      onDragPressOut={endHeadingDragIfUnclaimed}
+                      menuItems={buildHeadingMenuItems(h, idx)}
+                      styles={s}
+                      iconColor={p.blueHeading}
+                      placeholderColor={p.inkTertiary}
+                    />
 
-                  {!isDraggedHeading &&
-                    items.map((t) => (
-                      <TaskRow
-                        key={t.id}
-                        task={t}
-                        hideContext
-                        showDate
-                        onToggle={() => toggleProjectTask(t.id, t.completed)}
-                        onPress={() =>
-                          router.push({ pathname: '/task/[id]', params: { id: t.id } })
-                        }
-                        onSnooze={() => void snoozeTask(t.id)}
-                      />
-                    ))}
-                </Animated.View>
-              );
-            })}
-          </View>
-        )}
+                    {!isDraggedHeading &&
+                      items.map((t) => (
+                        <TaskRow
+                          key={t.id}
+                          task={t}
+                          hideContext
+                          showDate
+                          onToggle={() => toggleListTask(t.id, t.completed)}
+                          onPress={() =>
+                            router.push({ pathname: '/task/[id]', params: { id: t.id } })
+                          }
+                          onSnooze={() => void snoozeTask(t.id)}
+                        />
+                      ))}
+                  </Animated.View>
+                );
+              })}
+            </View>
+          )}
         </TaskScrollView>
 
         {/* Drop placeholder pill for heading reordering */}
@@ -722,7 +735,7 @@ export default function ProjectScreen() {
           ]}
         />
 
-        {/* Floating lifted Things 3 heading card (collapsed) */}
+        {/* Floating lifted heading card (collapsed) */}
         {draggingHeading ? (
           <Animated.View
             pointerEvents="none"
@@ -743,15 +756,28 @@ export default function ProjectScreen() {
             <Text style={s.dragHeadingTitle} numberOfLines={1}>
               {draggingHeading.title}
             </Text>
-            <Ionicons name="ellipsis-horizontal" size={17} color={p.blueHeading} />
+            <AppIcon name="ellipsis" size={16} color={p.blueHeading} />
           </Animated.View>
         ) : null}
       </View>
+
+      <ListEditorModal
+        visible={editorVisible}
+        mode="edit"
+        initialName={list.name}
+        initialIcon={list.icon}
+        initialColor={list.color}
+        initialPinned={Boolean(list.pinned)}
+        onClose={() => setEditorVisible(false)}
+        onSave={(val) => {
+          void updateList(list.id, val);
+        }}
+      />
     </Screen>
   );
 }
 
-function ProjectHeadingRow({
+function ListHeadingRow({
   heading,
   isEditing,
   isDragged,
@@ -766,7 +792,7 @@ function ProjectHeadingRow({
   iconColor,
   placeholderColor,
 }: {
-  heading: ProjectHeading;
+  heading: ListHeading;
   isEditing: boolean;
   isDragged: boolean;
   canDrag: boolean;
@@ -878,7 +904,7 @@ function makeStyles(p: Palette) {
     titleRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 10,
+      gap: 12,
     },
     titleInput: {
       flex: 1,
@@ -887,15 +913,6 @@ function makeStyles(p: Palette) {
       letterSpacing: 0.2,
       color: p.ink,
       padding: 0,
-    },
-    inlineMore: {
-      paddingTop: 2,
-    },
-    areaTag: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: p.inkTertiary,
-      paddingLeft: 36,
     },
     notesInput: {
       fontSize: 15,

@@ -33,6 +33,7 @@ export function generateUuid(): string {
 let handlerConfigured = false;
 
 export async function initializeAlertSystem(): Promise<void> {
+  if (Platform.OS === 'web') return;
   if (!handlerConfigured) {
     Notifications.setNotificationHandler({
       handleNotification: async () => ({
@@ -71,15 +72,17 @@ export async function getAlertPermissions(): Promise<AlertPermissionState> {
     : 'unsupported';
 
   let notificationStatus: 'granted' | 'denied' | 'undetermined' = 'undetermined';
-  try {
-    const perm = await Notifications.getPermissionsAsync();
-    if (perm.status === 'granted') {
-      notificationStatus = 'granted';
-    } else if (perm.status === 'denied') {
-      notificationStatus = 'denied';
+  if (Platform.OS !== 'web') {
+    try {
+      const perm = await Notifications.getPermissionsAsync();
+      if (perm.status === 'granted') {
+        notificationStatus = 'granted';
+      } else if (perm.status === 'denied') {
+        notificationStatus = 'denied';
+      }
+    } catch {
+      notificationStatus = 'undetermined';
     }
-  } catch {
-    notificationStatus = 'undetermined';
   }
 
   return {

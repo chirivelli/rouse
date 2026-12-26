@@ -1,4 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -8,55 +7,60 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
 } from 'react-native';
 
 import { type Palette, usePalette } from '../theme/theme';
-import { AREA_COLORS, AREA_ICONS, AreaIcon, DEFAULT_AREA_ICON } from './AreaIcon';
-import type { IconName } from './Chrome';
+import { AppIcon, type IconName, resolveIconName } from './AppIcon';
+import { DEFAULT_LIST_ICON, LIST_COLORS, LIST_ICONS, ListIcon } from './ListIcon';
 
-interface AreaEditorModalProps {
+interface ListEditorModalProps {
   visible: boolean;
   mode: 'create' | 'edit';
   initialName?: string;
   initialIcon?: string;
   initialColor?: string;
+  initialPinned?: boolean;
   onClose: () => void;
-  onSave: (value: { name: string; icon: string; color: string }) => void;
+  onSave: (value: { name: string; icon: string; color: string; pinned: boolean }) => void;
 }
 
-export function AreaEditorModal({
+export function ListEditorModal({
   visible,
   mode,
   initialName = '',
   initialIcon,
   initialColor,
+  initialPinned = false,
   onClose,
   onSave,
-}: AreaEditorModalProps) {
+}: ListEditorModalProps) {
   const p = usePalette();
   const s = useMemo(() => makeStyles(p), [p]);
 
   const [name, setName] = useState(initialName);
-  const [icon, setIcon] = useState<string>(initialIcon || DEFAULT_AREA_ICON);
-  const [color, setColor] = useState<string>(initialColor || AREA_COLORS[0]);
+  const [icon, setIcon] = useState<string>(resolveIconName(initialIcon, DEFAULT_LIST_ICON));
+  const [color, setColor] = useState<string>(initialColor || LIST_COLORS[0]);
+  const [pinned, setPinned] = useState<boolean>(initialPinned);
 
   useEffect(() => {
     if (visible) {
       setName(initialName);
-      setIcon(initialIcon || DEFAULT_AREA_ICON);
-      setColor(initialColor || AREA_COLORS[0]);
+      setIcon(resolveIconName(initialIcon, DEFAULT_LIST_ICON));
+      setColor(initialColor || LIST_COLORS[0]);
+      setPinned(initialPinned);
     }
-  }, [visible, initialName, initialIcon, initialColor]);
+  }, [visible, initialName, initialIcon, initialColor, initialPinned]);
 
   const canSave = name.trim().length > 0;
 
   const handleSave = () => {
     if (!canSave) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    onSave({ name: name.trim(), icon, color });
+    onSave({ name: name.trim(), icon, color, pinned });
     onClose();
   };
 
@@ -76,7 +80,7 @@ export function AreaEditorModal({
             <Text style={s.cancelText}>Cancel</Text>
           </Pressable>
           <Text style={s.headerTitle}>
-            {mode === 'create' ? 'New Area' : 'Customize Area'}
+            {mode === 'create' ? 'New List' : 'Customize List'}
           </Text>
           <Pressable
             onPress={handleSave}
@@ -98,14 +102,14 @@ export function AreaEditorModal({
           {/* Preview + Name card */}
           <View style={s.card}>
             <View style={s.previewWrap}>
-              <View style={[s.previewHalo, { shadowColor: color }]}>
-                <AreaIcon icon={icon} color={color} size={74} />
+              <View style={[s.previewHalo, { backgroundColor: color, shadowColor: color }]}>
+                <ListIcon icon={icon} color={color} size={74} />
               </View>
             </View>
             <TextInput
               value={name}
               onChangeText={setName}
-              placeholder="Area Name"
+              placeholder="List Name"
               placeholderTextColor={p.inkTertiary}
               style={s.nameInput}
               autoFocus={mode === 'create'}
@@ -115,11 +119,30 @@ export function AreaEditorModal({
             />
           </View>
 
+          {/* Pin to Home toggle */}
+          <View style={[s.card, s.pinRow]}>
+            <View style={s.pinLeft}>
+              <AppIcon name="pin.fill" size={18} color={color} />
+              <View style={s.pinTextWrap}>
+                <Text style={s.pinTitle}>Pin to Home</Text>
+                <Text style={s.pinSubtitle}>Show as a card in the top grid</Text>
+              </View>
+            </View>
+            <Switch
+              value={pinned}
+              onValueChange={(val) => {
+                void Haptics.selectionAsync();
+                setPinned(val);
+              }}
+              trackColor={{ false: p.hairline, true: '#34C759' }}
+            />
+          </View>
+
           {/* Color swatches */}
           <View style={s.card}>
             <Text style={s.sectionLabel}>Color</Text>
             <View style={s.swatchGrid}>
-              {AREA_COLORS.map((swatch) => {
+              {LIST_COLORS.map((swatch) => {
                 const selected = swatch === color;
                 return (
                   <Pressable
@@ -146,7 +169,7 @@ export function AreaEditorModal({
           <View style={s.card}>
             <Text style={s.sectionLabel}>Icon</Text>
             <View style={s.iconGrid}>
-              {AREA_ICONS.map((item) => {
+              {LIST_ICONS.map((item) => {
                 const selected = item === icon;
                 return (
                   <Pressable
@@ -165,9 +188,9 @@ export function AreaEditorModal({
                       },
                     ]}
                   >
-                    <Ionicons
+                    <AppIcon
                       name={item as IconName}
-                      size={22}
+                      size={21}
                       color={selected ? '#FFFFFF' : p.inkSecondary}
                     />
                   </Pressable>
@@ -232,12 +255,38 @@ function makeStyles(p: Palette) {
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: p.hairline,
     },
+    pinRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: 12,
+    },
+    pinLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      flex: 1,
+    },
+    pinTextWrap: {
+      flex: 1,
+      gap: 1,
+    },
+    pinTitle: {
+      fontSize: 16,
+      fontWeight: '600',
+      color: p.ink,
+    },
+    pinSubtitle: {
+      fontSize: 13,
+      color: p.inkTertiary,
+    },
     previewWrap: {
       alignItems: 'center',
       paddingTop: 6,
       paddingBottom: 18,
     },
     previewHalo: {
+      borderRadius: 37,
       shadowOffset: { width: 0, height: 8 },
       shadowOpacity: 0.35,
       shadowRadius: 16,

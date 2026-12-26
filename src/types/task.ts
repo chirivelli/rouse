@@ -28,29 +28,23 @@ export const DEFAULT_SMART_LISTS: SmartListConfig[] = [
   { id: 'deleted', enabled: false },
 ];
 
-export interface AreaItem {
-  id: string;
-  name: string;
-  /** Ionicons icon name for the circular area badge */
-  icon?: string;
-  /** Accent hex color for the circular area badge */
-  color?: string;
-  createdAt: number;
-}
-
-export interface ProjectHeading {
+export interface ListHeading {
   id: string;
   title: string;
 }
 
-export interface ProjectItem {
+export interface ListItem {
   id: string;
   name: string;
   notes?: string;
-  areaId?: string;
-  headings?: ProjectHeading[];
+  /** SF Symbol name for the circular list badge */
+  icon?: string;
+  /** Accent hex color for the circular list badge */
+  color?: string;
+  /** Whether this list is pinned to the top grid on the Home screen */
+  pinned?: boolean;
+  headings?: ListHeading[];
   createdAt: number;
-  completed?: boolean;
 }
 
 export interface ChecklistItem {
@@ -69,12 +63,10 @@ export interface TaskItem {
   /** Unix timestamp in ms when moved to Deleted (soft-deleted) */
   deletedAt?: number;
   createdAt: number;
-  /** Optional parent Project */
-  projectId?: string;
-  /** Optional heading section inside the parent Project */
+  /** Optional parent List (omitted when task lives in Inbox) */
+  listId?: string;
+  /** Optional heading section inside the parent List */
   headingId?: string;
-  /** Optional parent Area (used when task belongs directly to an Area without a Project) */
-  areaId?: string;
   /** Unix timestamp in ms when the task is due / alert should fire */
   dueAt?: number;
   /** False for date-only (all-day) tasks with no specific clock time. Defaults to true when dueAt is set. */
@@ -102,6 +94,8 @@ export interface AppSettings {
   smartTimeDetectionEnabled: boolean;
   hapticsEnabled: boolean;
   smartLists: SmartListConfig[];
+  /** Unified order of top-grid items: `'smart:<id>'` and `'list:<id>'` */
+  homeGridOrder?: string[];
 }
 
 export const SNOOZE_PRESETS = [5, 9, 10, 15, 20] as const;

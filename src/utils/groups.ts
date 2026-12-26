@@ -1,7 +1,6 @@
 import { DEFAULT_ALL_DAY_MINUTES, type TaskItem } from '../types/task';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const EVENING_HOUR = 18;
 
 export function effectiveTime(task: TaskItem): number | undefined {
   return task.snoozedUntil ?? task.dueAt;
@@ -122,10 +121,7 @@ export function selectInbox(
   retainIds?: ReadonlySet<string>
 ): TaskItem[] {
   return tasks.filter(
-    (t) =>
-      isOpenOrRetained(t, retainIds) &&
-      !t.projectId &&
-      !t.areaId
+    (t) => isOpenOrRetained(t, retainIds) && !t.listId
   );
 }
 
@@ -159,41 +155,6 @@ export function selectAllOpen(
       if (tb) return 1;
       return a.createdAt - b.createdAt;
     });
-}
-
-export function areaOpenCount(tasks: TaskItem[], areaId: string): number {
-  let count = 0;
-  for (const t of tasks) {
-    if (!t.completed && !t.deletedAt && t.areaId === areaId) count += 1;
-  }
-  return count;
-}
-
-export function projectProgress(
-  tasks: TaskItem[],
-  projectId: string
-): { total: number; done: number; open: number; ratio: number } {
-  let total = 0;
-  let done = 0;
-  for (const t of tasks) {
-    if (t.deletedAt) continue;
-    if (t.projectId === projectId) {
-      total += 1;
-      if (t.completed) done += 1;
-    }
-  }
-  return {
-    total,
-    done,
-    open: total - done,
-    ratio: total > 0 ? done / total : 0,
-  };
-}
-
-export function selectCompleted(tasks: TaskItem[]): TaskItem[] {
-  return tasks
-    .filter((t) => t.completed && !t.deletedAt)
-    .sort((a, b) => (b.completedAt ?? b.createdAt) - (a.completedAt ?? a.createdAt));
 }
 
 export function selectCompletedByDay(
@@ -252,10 +213,82 @@ export function selectDeleted(tasks: TaskItem[]): TaskItem[] {
     .sort((a, b) => (b.deletedAt ?? b.createdAt) - (a.deletedAt ?? a.createdAt));
 }
 
-export function selectNextAlarm(tasks: TaskItem[], nowMs: number): TaskItem | null {
-  return (
-    selectArmed(tasks).find(
-      (t) => t.alertMode === 'alarm' && (effectiveTime(t) ?? 0) >= nowMs - 60_000
-    ) ?? null
-  );
+export interface HomeCounts {
+  inbox: number;
+  today: number;
+  upcoming: number;
+  completed: number;
+  tomorrow: number;
+  all: number;
+  alarms: number;
+  deleted: number;
+  byList: Map<string, number>;
+  next: TaskItem | null;
+}
+
+/** Single-pass computation of all Home screen smart-list counts, per-list counts, and next alarm. */
+export function computeHomeCounts(
+  tasks: TaskItem[],
+  nowMs: number,
+  defaultAllDayMinutes: number = DEFAULT_ALL_DAY_MINUTES
+): HomeCounts {
+  const todayStart = startOfDay(nowMs);
+  const tomorrowStart = todayStart + DAY_MS;
+  const tomorrowEnd = tomorrowStart + DAY_MS;
+  const alarmCutoff = nowMs - 60_000;
+
+  let inbox = 0;
+  let today = 0;
+  let upcoming = 0;
+  let completed = 0;
+  let tomorrow = 0;
+  let all = 0;
+  let alarms = 0;
+  let deleted = 0;
+  const byList = new Map<string, number>();
+
+  let next: TaskItem | null = null;
+  let nextTime = Infinity;
+
+  for (const t of tasks) {
+    if (t.deletedAt) {
+      deleted += 1;
+      continue;
+    }
+    if (t.completed) {
+      completed += 1;
+      continue;
+    }
+
+    all += 1;
+    if (!t.listId) {
+      inbox += 1;
+    } else {
+      byList.set(t.listId, (byList.get(t.listId) ?? 0) + 1);
+    }
+
+    const alertTime = effectiveAlertTime(t, defaultAllDayMinutes);
+    if (alertTime && alertTime < tomorrowStart) {
+      today += 1;
+    }
+
+    const time = effectiveTime(t);
+    if (time) {
+      if (time >= tomorrowStart) {
+        upcoming += 1;
+        if (time < tomorrowEnd) {
+          tomorrow += 1;
+        }
+      }
+      if (t.alertMode !== 'none') {
+        alarms += 1;
+        if (t.alertMode === 'alarm' && time >= alarmCutoff && time < nextTime) {
+          next = t;
+          nextTime = time;
+        }
+      }
+    }
+  }
+
+  return { inbox, today, upcoming, completed, tomorrow, all, alarms, deleted, byList, next };
 }
