@@ -156,10 +156,7 @@ export function QuickFindModal({ visible, onClose }: QuickFindModalProps) {
       if (t.deletedAt) continue;
       const inTitle = t.title.toLowerCase().includes(q);
       const inNotes = t.notes?.toLowerCase().includes(q);
-      const inChecklist = t.checklist?.some((c) =>
-        c.title.toLowerCase().includes(q)
-      );
-      if (!inTitle && !inNotes && !inChecklist) continue;
+      if (!inTitle && !inNotes) continue;
 
       const subtitle = t.listId ? listById.get(t.listId) : undefined;
 

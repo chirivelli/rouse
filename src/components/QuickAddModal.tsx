@@ -17,7 +17,7 @@ import {
 import { AppIcon } from './AppIcon';
 import { useLists, useTaskActions, useTaskSettings } from '../store/taskStore';
 import { blueGradient, depth, type Palette, usePalette } from '../theme/theme';
-import type { AlertMode, ChecklistItem } from '../types/task';
+import type { AlertMode } from '../types/task';
 import {
   formatDueLabel,
   parseSmartTime,
@@ -28,10 +28,6 @@ interface QuickAddModalProps {
   visible: boolean;
   onClose: () => void;
   defaultListId?: string;
-}
-
-function makeChecklistId(): string {
-  return `chk-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
 /**
@@ -51,8 +47,6 @@ export function QuickAddModal({
 
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
-  const [checklist, setChecklist] = useState<ChecklistItem[]>([]);
-  const [focusChecklistId, setFocusChecklistId] = useState<string | null>(null);
   const [listId, setListId] = useState<string | undefined>(defaultListId);
   const [manualDueAt, setManualDueAt] = useState<number | undefined>(undefined);
   const [alarmEnabled, setAlarmEnabled] = useState(
@@ -63,8 +57,6 @@ export function QuickAddModal({
     if (visible) {
       setTitle('');
       setNotes('');
-      setChecklist([]);
-      setFocusChecklistId(null);
       setListId(defaultListId);
       setManualDueAt(undefined);
       setAlarmEnabled(settings.defaultAlertMode === 'alarm');
@@ -154,24 +146,9 @@ export function QuickAddModal({
     }
   };
 
-  const addChecklistItem = () => {
-    void Haptics.selectionAsync();
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    const next: ChecklistItem = {
-      id: makeChecklistId(),
-      title: '',
-      completed: false,
-    };
-    setChecklist((prev) => [...prev, next]);
-    setFocusChecklistId(next.id);
-  };
-
   const handleSave = async () => {
     if (!canSave) return;
     const cleanTitle = (detection?.cleanTitle || title).trim();
-    const cleanedChecklist = checklist
-      .map((item) => ({ ...item, title: item.title.trim() }))
-      .filter((item) => item.title.length > 0);
     const alertMode: AlertMode = effectiveDue
       ? alarmEnabled
         ? 'alarm'
@@ -181,7 +158,6 @@ export function QuickAddModal({
     await addTask({
       title: cleanTitle,
       notes: notes.trim() || undefined,
-      checklist: cleanedChecklist.length > 0 ? cleanedChecklist : undefined,
       listId,
       dueAt: effectiveDue,
       alertMode,
@@ -220,7 +196,7 @@ export function QuickAddModal({
                     placeholder="New To-Do"
                     placeholderTextColor={p.inkTertiary}
                     multiline
-                    autoFocus={!focusChecklistId}
+                    autoFocus
                     returnKeyType="done"
                     submitBehavior="blurAndSubmit"
                     onSubmitEditing={() => void handleSave()}
@@ -248,48 +224,6 @@ export function QuickAddModal({
                   <AppIcon name="xmark" size={15} color={p.inkSecondary} weight="semibold" />
                 </Pressable>
               </View>
-
-              {/* Optional inline checklist */}
-              {checklist.length > 0 && (
-                <View style={s.checklistWrap}>
-                  {checklist.map((item, idx) => (
-                    <React.Fragment key={item.id}>
-                      {idx > 0 && <View style={s.checklistDivider} />}
-                      <View style={s.checklistRow}>
-                        <View style={s.checklistCircle} />
-                        <TextInput
-                          value={item.title}
-                          onChangeText={(text) =>
-                            setChecklist((prev) =>
-                              prev.map((c) =>
-                                c.id === item.id ? { ...c, title: text } : c
-                              )
-                            )
-                          }
-                          placeholder="Checklist item"
-                          placeholderTextColor={p.inkTertiary}
-                          autoFocus={focusChecklistId === item.id}
-                          returnKeyType="next"
-                          onSubmitEditing={() => {
-                            if (item.title.trim()) addChecklistItem();
-                          }}
-                          style={s.checklistInput}
-                        />
-                        <Pressable
-                          onPress={() =>
-                            setChecklist((prev) =>
-                              prev.filter((c) => c.id !== item.id)
-                            )
-                          }
-                          hitSlop={8}
-                        >
-                          <AppIcon name="xmark" size={13} color={p.inkTertiary} />
-                        </Pressable>
-                      </View>
-                    </React.Fragment>
-                  ))}
-                </View>
-              )}
 
               {/* Scheduled tag + monochrome icon strip */}
               <View style={s.toolsRow}>
@@ -345,18 +279,6 @@ export function QuickAddModal({
                       name={alarmEnabled ? 'alarm.fill' : 'alarm'}
                       size={19}
                       color={alarmEnabled && effectiveDue ? p.amberInk : p.inkTertiary}
-                    />
-                  </Pressable>
-                  <Pressable
-                    onPress={addChecklistItem}
-                    hitSlop={8}
-                    accessibilityLabel="Add checklist"
-                    style={({ pressed }) => [pressed && { opacity: 0.5 }]}
-                  >
-                    <AppIcon
-                      name="list.bullet"
-                      size={19}
-                      color={checklist.length > 0 ? p.blue : p.inkTertiary}
                     />
                   </Pressable>
                 </View>
@@ -496,33 +418,6 @@ function makeStyles(p: Palette) {
       backgroundColor: p.sunken,
       alignItems: 'center',
       justifyContent: 'center',
-    },
-    checklistWrap: {
-      paddingLeft: 32,
-    },
-    checklistDivider: {
-      height: StyleSheet.hairlineWidth,
-      backgroundColor: p.hairline,
-    },
-    checklistRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      minHeight: 34,
-      paddingVertical: 4,
-    },
-    checklistCircle: {
-      width: 15,
-      height: 15,
-      borderRadius: 7.5,
-      borderWidth: 1.75,
-      borderColor: p.blue,
-    },
-    checklistInput: {
-      flex: 1,
-      fontSize: 15,
-      color: p.ink,
-      padding: 0,
     },
     toolsRow: {
       flexDirection: 'row',

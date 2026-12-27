@@ -10,29 +10,34 @@ import {
 } from 'react-native';
 
 import { usePalette } from '../theme/theme';
-import type { RepeatRule } from '../types/task';
+import type { CustomRepeatConfig, RepeatRule } from '../types/task';
+import { formatRepeatLabel, REPEAT_RULE_LABELS } from '../utils/repeat';
 import { formatDueLabel, formatTimeShort } from '../utils/smartTimeParser';
 import { AppIcon, type IconName } from './AppIcon';
 
-export const REPEAT_LABELS: Record<RepeatRule, string> = {
-  daily: 'Daily',
-  weekdays: 'Weekdays',
-  weekends: 'Weekends',
-  weekly: 'Weekly',
-  monthly: 'Monthly',
-  yearly: 'Yearly',
-};
+export const REPEAT_LABELS = REPEAT_RULE_LABELS;
+
+const QUICK_REPEAT_RULES: Exclude<RepeatRule, 'custom'>[] = [
+  'daily',
+  'weekdays',
+  'weekends',
+  'weekly',
+  'monthly',
+  'yearly',
+];
 
 interface RemindersPillBarProps {
   dueAt?: number;
   hasTime: boolean;
   urgent: boolean;
-  subtaskCount: number;
+  repeat?: RepeatRule;
+  repeatCustom?: CustomRepeatConfig;
   onSetDate: (nextDueAt: number | undefined, keepTime: boolean) => void;
   onSetTime: (hours: number, minutes: number) => void;
   onClearTime: () => void;
   onToggleUrgent: () => void;
-  onAddSubtask: () => void;
+  onSetRepeat: (rule: RepeatRule | undefined) => void;
+  onOpenCustomRepeat: () => void;
   onOpenDetails: () => void;
 }
 
@@ -60,6 +65,12 @@ function daysUntilNextMonday(): number {
   return delta === 0 ? 7 : delta;
 }
 
+function calendarIconForOffset(daysFromToday: number): IconName {
+  const target = new Date();
+  target.setDate(target.getDate() + daysFromToday);
+  return `${target.getDate()}.calendar` as IconName;
+}
+
 const HAS_SWIFT_UI =
   Platform.OS === 'ios' && Boolean(requireOptionalNativeModule('ExpoUI'));
 
@@ -74,12 +85,14 @@ export const RemindersPillBar = React.memo(function RemindersPillBar({
   dueAt,
   hasTime,
   urgent,
-  subtaskCount,
+  repeat,
+  repeatCustom,
   onSetDate,
   onSetTime,
   onClearTime,
   onToggleUrgent,
-  onAddSubtask,
+  onSetRepeat,
+  onOpenCustomRepeat,
   onOpenDetails,
 }: RemindersPillBarProps) {
   const p = usePalette();
@@ -92,10 +105,12 @@ export const RemindersPillBar = React.memo(function RemindersPillBar({
 
   const dateActive = Boolean(dueAt);
   const timeActive = Boolean(dueAt && hasTime);
+  const repeatActive = Boolean(repeat);
 
   const dateLabel = dueAt ? formatDueLabel(dueAt, new Date(), false) : undefined;
   const timeLabel = dueAt && hasTime ? formatTimeShort(dueAt) : undefined;
   const urgentLabel = urgent ? 'Urgent' : undefined;
+  const repeatLabel = repeat ? formatRepeatLabel(repeat, repeatCustom) : undefined;
 
   if (SwiftUI && SwiftUIModifiers) {
     const {
@@ -111,16 +126,19 @@ export const RemindersPillBar = React.memo(function RemindersPillBar({
     const {
       background,
       clipShape,
+      fixedSize,
       font,
       foregroundStyle,
       frame,
+      lineLimit,
       padding,
     } = SwiftUIModifiers;
 
     const renderSwiftUIPillLabel = (
       icon: IconName,
       label: string | undefined,
-      active: boolean
+      active: boolean,
+      iconSize: number = 15
     ) => {
       const fg = active ? activeColor : inactiveIconColor;
       const bg = active ? activeBg : inactiveBg;
@@ -130,6 +148,7 @@ export const RemindersPillBar = React.memo(function RemindersPillBar({
           modifiers={
             label
               ? [
+                  fixedSize({ horizontal: true, vertical: false }),
                   padding({ horizontal: 12 }),
                   frame({ height: 36 }),
                   background(bg),
@@ -145,12 +164,14 @@ export const RemindersPillBar = React.memo(function RemindersPillBar({
           <Image
             systemName={icon}
             color={fg}
-            modifiers={[font({ size: 15, weight: 'medium' })]}
+            modifiers={[font({ size: iconSize, weight: 'medium' })]}
           />
           {label ? (
             <SwiftUIText
               modifiers={[
                 font({ size: 14, weight: 'medium' }),
+                lineLimit(1),
+                fixedSize({ horizontal: true, vertical: false }),
                 foregroundStyle({ type: 'color', color: fg }),
               ]}
             >
@@ -184,7 +205,7 @@ export const RemindersPillBar = React.memo(function RemindersPillBar({
               <Divider />
               <Button
                 label="Today"
-                systemImage="calendar"
+                systemImage={calendarIconForOffset(0)}
                 onPress={() => {
                   void Haptics.selectionAsync();
                   onSetDate(buildPresetDate(0, dueAt, hasTime), hasTime);
@@ -192,7 +213,7 @@ export const RemindersPillBar = React.memo(function RemindersPillBar({
               />
               <Button
                 label="Tomorrow"
-                systemImage="calendar"
+                systemImage={calendarIconForOffset(1)}
                 onPress={() => {
                   void Haptics.selectionAsync();
                   onSetDate(buildPresetDate(1, dueAt, hasTime), hasTime);
@@ -200,7 +221,7 @@ export const RemindersPillBar = React.memo(function RemindersPillBar({
               />
               <Button
                 label="Next Weekend"
-                systemImage="calendar"
+                systemImage={calendarIconForOffset(daysUntilNextWeekend())}
                 onPress={() => {
                   void Haptics.selectionAsync();
                   onSetDate(
@@ -211,7 +232,7 @@ export const RemindersPillBar = React.memo(function RemindersPillBar({
               />
               <Button
                 label="Next Week"
-                systemImage="calendar"
+                systemImage={calendarIconForOffset(daysUntilNextMonday())}
                 onPress={() => {
                   void Haptics.selectionAsync();
                   onSetDate(
@@ -300,7 +321,8 @@ export const RemindersPillBar = React.memo(function RemindersPillBar({
               label={renderSwiftUIPillLabel(
                 'alarm.waves.left.and.right',
                 urgentLabel,
-                urgent
+                urgent,
+                16
               )}
             >
               <Toggle
@@ -326,32 +348,43 @@ export const RemindersPillBar = React.memo(function RemindersPillBar({
                 }}
               />
             </Menu>
+
+            {/* Repeat quick-action pill */}
+            <Menu
+              label={renderSwiftUIPillLabel('repeat', repeatLabel, repeatActive)}
+            >
+              <Toggle
+                isOn={!repeat}
+                label="Never"
+                onIsOnChange={() => {
+                  void Haptics.selectionAsync();
+                  onSetRepeat(undefined);
+                }}
+              />
+              <Divider />
+              {QUICK_REPEAT_RULES.map((rule) => (
+                <Toggle
+                  key={rule}
+                  isOn={repeat === rule}
+                  label={REPEAT_RULE_LABELS[rule]}
+                  onIsOnChange={() => {
+                    void Haptics.selectionAsync();
+                    onSetRepeat(rule);
+                  }}
+                />
+              ))}
+              <Divider />
+              <Toggle
+                isOn={repeat === 'custom'}
+                label="Custom"
+                onIsOnChange={() => {
+                  void Haptics.selectionAsync();
+                  onOpenCustomRepeat();
+                }}
+              />
+            </Menu>
           </HStack>
         </Host>
-
-        {/* Subtasks pill */}
-        <Pressable
-          onPress={onAddSubtask}
-          accessibilityRole="button"
-          accessibilityLabel="Add subtask"
-          style={({ pressed }) => [
-            subtaskCount > 0 ? styles.pill : styles.circle,
-            { backgroundColor: subtaskCount > 0 ? activeBg : inactiveBg },
-            pressed && { opacity: 0.65 },
-          ]}
-        >
-          <AppIcon
-            name="list.bullet"
-            size={15}
-            color={subtaskCount > 0 ? activeColor : inactiveIconColor}
-            weight="medium"
-          />
-          {subtaskCount > 0 ? (
-            <Text style={[styles.pillText, { color: activeColor }]}>
-              {subtaskCount}
-            </Text>
-          ) : null}
-        </Pressable>
       </ScrollView>
     );
   }
@@ -412,7 +445,7 @@ export const RemindersPillBar = React.memo(function RemindersPillBar({
       >
         <AppIcon
           name="alarm.waves.left.and.right"
-          size={15}
+          size={16}
           color={urgent ? activeColor : inactiveIconColor}
           weight="medium"
         />
@@ -422,21 +455,21 @@ export const RemindersPillBar = React.memo(function RemindersPillBar({
       </Pressable>
 
       <Pressable
-        onPress={onAddSubtask}
+        onPress={onOpenCustomRepeat}
         style={({ pressed }) => [
-          subtaskCount > 0 ? styles.pill : styles.circle,
-          { backgroundColor: subtaskCount > 0 ? activeBg : inactiveBg },
+          repeatLabel ? styles.pill : styles.circle,
+          { backgroundColor: repeatActive ? activeBg : inactiveBg },
           pressed && { opacity: 0.65 },
         ]}
       >
         <AppIcon
-          name="list.bullet"
+          name="repeat"
           size={15}
-          color={subtaskCount > 0 ? activeColor : inactiveIconColor}
+          color={repeatActive ? activeColor : inactiveIconColor}
           weight="medium"
         />
-        {subtaskCount > 0 ? (
-          <Text style={[styles.pillText, { color: activeColor }]}>{subtaskCount}</Text>
+        {repeatLabel ? (
+          <Text style={[styles.pillText, { color: activeColor }]}>{repeatLabel}</Text>
         ) : null}
       </Pressable>
     </ScrollView>

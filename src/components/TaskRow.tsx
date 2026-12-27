@@ -22,18 +22,21 @@ import {
   useTaskUI,
 } from '../store/taskStore';
 import { depth, type Palette, usePalette } from '../theme/theme';
-import type { AlertMode, ChecklistItem, RepeatRule, TaskItem } from '../types/task';
+import type { AlertMode, CustomRepeatConfig, RepeatRule, TaskItem } from '../types/task';
 import { effectiveAlertTime, effectiveTime, startOfDay } from '../utils/groups';
+import { formatRepeatLabel } from '../utils/repeat';
 import {
   formatDueLabel,
   formatTimeShort,
   parseSmartTime,
   type HighlightSpan,
 } from '../utils/smartTimeParser';
+import { useNow } from '../utils/useNow';
 import { AppIcon } from './AppIcon';
 import { Checkbox } from './Checkbox';
 import { useDropRowRegistration, useEnsureVisible, useTaskDrag } from './Chrome';
-import { RemindersPillBar, REPEAT_LABELS } from './RemindersPillBar';
+import { CustomRepeatModal } from './CustomRepeatModal';
+import { RemindersPillBar } from './RemindersPillBar';
 
 interface TaskRowProps {
   task: TaskItem;
@@ -60,10 +63,6 @@ const EXPAND_ANIM: LayoutAnimationConfig = {
     springDamping: 0.92,
   },
 };
-
-function makeChecklistId(): string {
-  return `chk-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-}
 
 export function TaskRow({
   task,
@@ -103,17 +102,12 @@ export function TaskRow({
 
   const [draftTitle, setDraftTitle] = useState(task.title);
   const [draftNotes, setDraftNotes] = useState(task.notes ?? '');
-  const [draftChecklist, setDraftChecklist] = useState<ChecklistItem[]>(
-    task.checklist ?? []
-  );
-  const [focusChecklistId, setFocusChecklistId] = useState<string | null>(null);
+  const [customRepeatOpen, setCustomRepeatOpen] = useState(false);
 
   const draftTitleRef = useRef(draftTitle);
   draftTitleRef.current = draftTitle;
   const draftNotesRef = useRef(draftNotes);
   draftNotesRef.current = draftNotes;
-  const draftChecklistRef = useRef(draftChecklist);
-  draftChecklistRef.current = draftChecklist;
   const wasExpandedRef = useRef(false);
 
   const detection = useMemo(() => {
@@ -128,9 +122,6 @@ export function TaskRow({
     const det = detectionRef.current;
     const trimmedTitle = (det?.cleanTitle || draftTitleRef.current).trim();
     const trimmedNotes = draftNotesRef.current.trim() || undefined;
-    const cleanedChecklist = draftChecklistRef.current
-      .map((item) => ({ ...item, title: item.title.trim() }))
-      .filter((item) => item.title.length > 0);
 
     if (!trimmedTitle) {
       if (draftTaskId === task.id || !task.title.trim()) {
@@ -147,10 +138,6 @@ export function TaskRow({
     }
     if (trimmedNotes !== task.notes) {
       patch.notes = trimmedNotes;
-    }
-    const prevChecklist = task.checklist ?? [];
-    if (JSON.stringify(cleanedChecklist) !== JSON.stringify(prevChecklist)) {
-      patch.checklist = cleanedChecklist;
     }
     if (det) {
       patch.dueAt = det.dueAt;
@@ -170,7 +157,6 @@ export function TaskRow({
     task.id,
     task.title,
     task.notes,
-    task.checklist,
     task.alertMode,
     draftTaskId,
     settings.defaultAlertMode,
@@ -179,31 +165,45 @@ export function TaskRow({
     clearDraftId,
   ]);
 
+  const commitDraftRef = useRef(commitDraft);
+  commitDraftRef.current = commitDraft;
+
   useEffect(() => {
     if (wasExpandedRef.current && !expanded) {
       commitDraft();
-      setFocusChecklistId(null);
     } else if (!wasExpandedRef.current && expanded) {
       setDraftTitle(task.title);
       setDraftNotes(task.notes ?? '');
-      setDraftChecklist(task.checklist ?? []);
+    } else if (!expanded && draftTaskId === task.id && !task.title.trim()) {
+      // Clean up any orphaned empty draft that somehow mounted or settled collapsed
+      commitDraft();
     }
     wasExpandedRef.current = expanded;
-  }, [expanded, commitDraft, task.title, task.notes, task.checklist]);
+  }, [expanded, commitDraft, draftTaskId, task.id, task.title, task.notes]);
+
+  // If the screen unmounts (e.g., user presses Back) while this row is expanded,
+  // commit any typed changes or discard an empty draft, and clear expanded state.
+  useEffect(() => {
+    return () => {
+      if (wasExpandedRef.current) {
+        commitDraftRef.current();
+        setExpandedTaskId(null);
+      }
+    };
+  }, [setExpandedTaskId]);
 
   useEffect(() => {
     if (!expanded) {
       setDraftTitle(task.title);
       setDraftNotes(task.notes ?? '');
-      setDraftChecklist(task.checklist ?? []);
     }
-  }, [task.title, task.notes, task.checklist, expanded]);
+  }, [task.title, task.notes, expanded]);
 
   useEffect(() => {
     if (!isReminders) return;
     if (expanded) {
       setShowExpandedContent(true);
-      if (draftTaskId === task.id && !focusChecklistId) {
+      if (draftTaskId === task.id) {
         titleInputRef.current?.focus();
       }
     }
@@ -221,7 +221,7 @@ export function TaskRow({
       }
     });
     return () => anim.stop();
-  }, [isReminders, expanded, expandAnim, draftTaskId, task.id, focusChecklistId]);
+  }, [isReminders, expanded, expandAnim, draftTaskId, task.id]);
 
   useEffect(() => {
     if (!expanded || !ensureVisible) return;
@@ -246,7 +246,8 @@ export function TaskRow({
     return undefined;
   }, [hideContext, task.listId, listsById]);
 
-  const now = Date.now();
+  const hasDueOrSnooze = !task.completed && Boolean(task.dueAt || task.snoozedUntil);
+  const now = useNow(15_000, hasDueOrSnooze);
   const time = effectiveTime(task);
   const alertTime = effectiveAlertTime(task, settings.defaultAllDayMinutes);
   const taskHasTime = task.hasTime !== false;
@@ -364,8 +365,27 @@ export function TaskRow({
   };
 
   const setRepeatInline = (rule: RepeatRule | undefined) => {
-    const patch: Parameters<typeof updateTask>[1] = { repeat: rule };
+    const patch: Parameters<typeof updateTask>[1] = {
+      repeat: rule,
+      repeatCustom: rule === 'custom' ? task.repeatCustom : undefined,
+      repeatEndAt: rule ? task.repeatEndAt : undefined,
+    };
     if (rule && !task.dueAt) {
+      const today = new Date();
+      today.setHours(9, 0, 0, 0);
+      patch.dueAt = today.getTime();
+      patch.hasTime = false;
+      patch.alertMode = task.alertMode === 'alarm' ? 'alarm' : 'notification';
+    }
+    void updateTask(task.id, patch);
+  };
+
+  const setCustomRepeatInline = (cfg: CustomRepeatConfig) => {
+    const patch: Parameters<typeof updateTask>[1] = {
+      repeat: 'custom',
+      repeatCustom: cfg,
+    };
+    if (!task.dueAt) {
       const today = new Date();
       today.setHours(9, 0, 0, 0);
       patch.dueAt = today.getTime();
@@ -388,38 +408,6 @@ export function TaskRow({
     void updateTask(task.id, patch);
   };
 
-  const addChecklistItem = () => {
-    void Haptics.selectionAsync();
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    const nextItem: ChecklistItem = {
-      id: makeChecklistId(),
-      title: '',
-      completed: false,
-    };
-    setDraftChecklist((prev) => [...prev, nextItem]);
-    setFocusChecklistId(nextItem.id);
-  };
-
-  const toggleChecklistItem = (itemId: string) => {
-    void Haptics.selectionAsync();
-    setDraftChecklist((prev) =>
-      prev.map((item) =>
-        item.id === itemId ? { ...item, completed: !item.completed } : item
-      )
-    );
-  };
-
-  const updateChecklistTitle = (itemId: string, text: string) => {
-    setDraftChecklist((prev) =>
-      prev.map((item) => (item.id === itemId ? { ...item, title: text } : item))
-    );
-  };
-
-  const removeChecklistItem = (itemId: string) => {
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setDraftChecklist((prev) => prev.filter((item) => item.id !== itemId));
-  };
-
   if (isReminders) {
     const mutedColor = '#8E8E93';
     const placeholderColor =
@@ -428,7 +416,6 @@ export function TaskRow({
         : 'rgba(60, 60, 67, 0.3)';
     const displayDue = detection?.dueAt ?? time;
     const displayHasTime = detection ? detection.hasExplicitTime : taskHasTime;
-    const checklistCount = task.checklist?.length ?? 0;
     const dragSubtitle = time
       ? formatDueLabel(time, new Date(), taskHasTime)
       : task.notes?.trim() || undefined;
@@ -449,16 +436,16 @@ export function TaskRow({
           </Text>
           {task.repeat && (
             <View style={s.remindersRepeatMeta}>
-              <AppIcon name="repeat" size={12} color={mutedColor} weight="medium" />
-              <Text style={[s.remindersMetaText, { color: mutedColor }]}>
-                {REPEAT_LABELS[task.repeat]}
+              <AppIcon name="repeat" size={12} color={color} weight="medium" />
+              <Text style={[s.remindersMetaText, { color }]}>
+                {formatRepeatLabel(task.repeat, task.repeatCustom)}
               </Text>
             </View>
           )}
           {task.alertMode === 'alarm' && (
             <AppIcon
               name="alarm.waves.left.and.right"
-              size={14}
+              size={17}
               color={color}
               weight="regular"
             />
@@ -592,12 +579,6 @@ export function TaskRow({
                     : null}
                 </TextInput>
 
-                {!expanded && checklistCount > 0 ? (
-                  <View style={s.inlineIndicators}>
-                    <AppIcon name="list.bullet" size={14} color={p.inkTertiary} />
-                  </View>
-                ) : null}
-
                 <Animated.View
                   pointerEvents={expanded ? 'auto' : 'none'}
                   style={{ opacity: expandAnim }}
@@ -699,79 +680,18 @@ export function TaskRow({
                       style={s.remindersInlineNotes}
                     />
 
-                    {draftChecklist.length > 0 && (
-                      <View style={s.remindersChecklistWrap}>
-                        {draftChecklist.map((item, idx) => (
-                          <React.Fragment key={item.id}>
-                            {idx > 0 && <View style={s.checklistDivider} />}
-                            <View style={s.checklistRow}>
-                              <Pressable
-                                onPress={() => toggleChecklistItem(item.id)}
-                                hitSlop={8}
-                                accessibilityRole="checkbox"
-                                accessibilityState={{ checked: item.completed }}
-                                style={s.checklistCheck}
-                              >
-                                {item.completed ? (
-                                  <AppIcon
-                                    name="checkmark"
-                                    size={14}
-                                    color={mutedColor}
-                                    weight="semibold"
-                                  />
-                                ) : (
-                                  <View
-                                    style={[
-                                      s.checklistCircle,
-                                      { borderColor: resolvedAccent },
-                                    ]}
-                                  />
-                                )}
-                              </Pressable>
-                              <TextInput
-                                value={item.title}
-                                onChangeText={(text) =>
-                                  updateChecklistTitle(item.id, text)
-                                }
-                                placeholder="Subtask"
-                                placeholderTextColor={placeholderColor}
-                                autoFocus={focusChecklistId === item.id}
-                                returnKeyType="next"
-                                onSubmitEditing={() => {
-                                  if (item.title.trim()) addChecklistItem();
-                                }}
-                                style={[
-                                  s.checklistInput,
-                                  item.completed && s.checklistInputDone,
-                                ]}
-                              />
-                              <Pressable
-                                onPress={() => removeChecklistItem(item.id)}
-                                hitSlop={8}
-                                accessibilityLabel="Remove subtask"
-                                style={({ pressed }) => [
-                                  s.checklistRemove,
-                                  pressed && { opacity: 0.5 },
-                                ]}
-                              >
-                                <AppIcon name="xmark" size={13} color={mutedColor} />
-                              </Pressable>
-                            </View>
-                          </React.Fragment>
-                        ))}
-                      </View>
-                    )}
-
                     <RemindersPillBar
                       dueAt={displayDue}
                       hasTime={displayHasTime}
                       urgent={task.alertMode === 'alarm'}
-                      subtaskCount={draftChecklist.length}
+                      repeat={task.repeat}
+                      repeatCustom={task.repeatCustom}
                       onSetDate={setDateInline}
                       onSetTime={setTimeInline}
                       onClearTime={clearTimeInline}
                       onToggleUrgent={toggleUrgentInline}
-                      onAddSubtask={addChecklistItem}
+                      onSetRepeat={setRepeatInline}
+                      onOpenCustomRepeat={() => setCustomRepeatOpen(true)}
                       onOpenDetails={() => {
                         commitAndClose();
                         onPress();
@@ -781,24 +701,16 @@ export function TaskRow({
                 </Animated.View>
               ) : null}
             </View>
-
-            {!expanded && task.flagged && !overdue ? (
-              <View style={s.remindersFlagTrailing}>
-                <AppIcon name="flag.fill" size={14} color="#FF9500" weight="medium" />
-              </View>
-            ) : null}
-            {!expanded && overdue && onSnooze ? (
-              <Pressable
-                onPress={onSnooze}
-                hitSlop={8}
-                accessibilityLabel={`Snooze ${task.snoozeMinutes} minutes`}
-                style={({ pressed }) => [s.snooze, pressed && { opacity: 0.6 }]}
-              >
-                <Text style={s.snoozeText}>+{task.snoozeMinutes}m</Text>
-              </Pressable>
-            ) : null}
           </Pressable>
         </Animated.View>
+
+        <CustomRepeatModal
+          visible={customRepeatOpen}
+          value={task.repeatCustom}
+          referenceDateMs={displayDue}
+          onClose={() => setCustomRepeatOpen(false)}
+          onSave={setCustomRepeatInline}
+        />
       </Animated.View>
     );
   }
@@ -832,7 +744,7 @@ export function TaskRow({
                 placeholder="New To-Do"
                 placeholderTextColor={p.inkTertiary}
                 multiline
-                autoFocus={!focusChecklistId}
+                autoFocus
                 submitBehavior="blurAndSubmit"
                 returnKeyType="done"
                 onSubmitEditing={commitAndClose}
@@ -868,55 +780,6 @@ export function TaskRow({
               <AppIcon name="info.circle" size={20} color={resolvedAccent} />
             </Pressable>
           </View>
-
-          {/* Inline Subtask Checklist (Things 3 style) */}
-          {draftChecklist.length > 0 && (
-            <View style={s.checklistWrap}>
-              {draftChecklist.map((item, idx) => (
-                <React.Fragment key={item.id}>
-                  {idx > 0 && <View style={s.checklistDivider} />}
-                  <View style={s.checklistRow}>
-                    <Pressable
-                      onPress={() => toggleChecklistItem(item.id)}
-                      hitSlop={8}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: item.completed }}
-                      style={s.checklistCheck}
-                    >
-                      {item.completed ? (
-                        <AppIcon name="checkmark" size={14} color={p.inkTertiary} weight="semibold" />
-                      ) : (
-                        <View style={s.checklistCircle} />
-                      )}
-                    </Pressable>
-                    <TextInput
-                      value={item.title}
-                      onChangeText={(text) => updateChecklistTitle(item.id, text)}
-                      placeholder="Checklist item"
-                      placeholderTextColor={p.inkTertiary}
-                      autoFocus={focusChecklistId === item.id}
-                      returnKeyType="next"
-                      onSubmitEditing={() => {
-                        if (item.title.trim()) addChecklistItem();
-                      }}
-                      style={[
-                        s.checklistInput,
-                        item.completed && s.checklistInputDone,
-                      ]}
-                    />
-                    <Pressable
-                      onPress={() => removeChecklistItem(item.id)}
-                      hitSlop={8}
-                      accessibilityLabel="Remove checklist item"
-                      style={({ pressed }) => [s.checklistRemove, pressed && { opacity: 0.5 }]}
-                    >
-                      <AppIcon name="xmark" size={13} color={p.inkTertiary} />
-                    </Pressable>
-                  </View>
-                </React.Fragment>
-              ))}
-            </View>
-          )}
 
           {/* Bottom row: Active schedule tags (left) + minimal monochrome icon bar (right) */}
           <View style={s.cardBottomRow}>
@@ -988,20 +851,6 @@ export function TaskRow({
                   color={alarmOn ? p.amberInk : p.inkTertiary}
                 />
               </Pressable>
-
-              <Pressable
-                onPress={addChecklistItem}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Add checklist item"
-                style={({ pressed }) => [s.stripIconBtn, pressed && { opacity: 0.5 }]}
-              >
-                <AppIcon
-                  name="list.bullet"
-                  size={19}
-                  color={draftChecklist.length > 0 ? p.blue : p.inkTertiary}
-                />
-              </Pressable>
             </View>
           </View>
         </Pressable>
@@ -1032,16 +881,16 @@ export function TaskRow({
           </Text>
           {task.repeat && (
             <View style={s.remindersRepeatMeta}>
-              <AppIcon name="repeat" size={12} color={remindersMuted} weight="medium" />
-              <Text style={[s.remindersMetaText, { color: remindersMuted }]}>
-                {REPEAT_LABELS[task.repeat]}
+              <AppIcon name="repeat" size={12} color={color} weight="medium" />
+              <Text style={[s.remindersMetaText, { color }]}>
+                {formatRepeatLabel(task.repeat, task.repeatCustom)}
               </Text>
             </View>
           )}
           {task.alertMode === 'alarm' && (
             <AppIcon
               name="alarm.waves.left.and.right"
-              size={14}
+              size={17}
               color={color}
               weight="regular"
             />
@@ -1075,7 +924,6 @@ export function TaskRow({
     }
   }
 
-  const checklistCount = task.checklist?.length ?? 0;
   const dragSubtitle = time
     ? formatDueLabel(time, new Date(), taskHasTime)
     : task.notes?.trim() || undefined;
@@ -1131,11 +979,6 @@ export function TaskRow({
           >
             {task.title}
           </Text>
-          {checklistCount > 0 && (
-            <View style={s.inlineIndicators}>
-              <AppIcon name="list.bullet" size={14} color={p.inkTertiary} />
-            </View>
-          )}
         </View>
         {contextLabel ? (
           <Text style={s.context} numberOfLines={1}>
@@ -1149,21 +992,6 @@ export function TaskRow({
         ) : null}
         {meta}
       </View>
-      {isReminders && task.flagged && !overdue ? (
-        <View style={s.remindersFlagTrailing}>
-          <AppIcon name="flag.fill" size={14} color="#FF9500" weight="medium" />
-        </View>
-      ) : null}
-      {overdue && onSnooze ? (
-        <Pressable
-          onPress={onSnooze}
-          hitSlop={8}
-          accessibilityLabel={`Snooze ${task.snoozeMinutes} minutes`}
-          style={({ pressed }) => [s.snooze, pressed && { opacity: 0.6 }]}
-        >
-          <Text style={s.snoozeText}>+{task.snoozeMinutes}m</Text>
-        </Pressable>
-      ) : null}
       </Pressable>
     </Animated.View>
   );
@@ -1300,9 +1128,6 @@ function makeStyles(p: Palette) {
       marginTop: 2,
       minHeight: 19,
     },
-    remindersChecklistWrap: {
-      marginTop: 6,
-    },
     remindersPillsRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1344,12 +1169,6 @@ function makeStyles(p: Palette) {
       lineHeight: 22,
       color: p.ink,
       flexShrink: 1,
-    },
-    inlineIndicators: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      opacity: 0.75,
     },
     context: { fontSize: 13, color: p.inkTertiary },
     notes: { fontSize: 13, lineHeight: 18, color: p.inkTertiary },
@@ -1413,51 +1232,6 @@ function makeStyles(p: Palette) {
       color: p.inkSecondary,
       padding: 0,
       minHeight: 20,
-    },
-
-    // Subtask checklist
-    checklistWrap: {
-      paddingLeft: 32,
-      marginTop: 2,
-    },
-    checklistDivider: {
-      height: StyleSheet.hairlineWidth,
-      backgroundColor: p.hairline,
-    },
-    checklistRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      minHeight: 36,
-      paddingVertical: 4,
-    },
-    checklistCheck: {
-      width: 18,
-      height: 18,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    checklistCircle: {
-      width: 15,
-      height: 15,
-      borderRadius: 7.5,
-      borderWidth: 1.75,
-      borderColor: p.blue,
-    },
-    checklistInput: {
-      flex: 1,
-      fontSize: 15,
-      lineHeight: 20,
-      color: p.ink,
-      padding: 0,
-    },
-    checklistInputDone: {
-      color: p.inkTertiary,
-      textDecorationLine: 'line-through',
-    },
-    checklistRemove: {
-      padding: 4,
-      opacity: 0.65,
     },
 
     // Card bottom row

@@ -47,8 +47,6 @@ export interface NativeEditTopItem {
 }
 
 interface NativeHomeListProps {
-  /** Optional AlarmTray rendered above the 2-column grid when an alarm is armed */
-  alarmTrayContent: React.ReactElement | null;
   /** Native SwiftUI 2-column Liquid Glass cards (normal mode) */
   topCards: NativeTopGridCard[];
   /** Native SwiftUI Edit Mode top section items (Smart Lists + Pinned Lists) */
@@ -85,7 +83,6 @@ export function NativeHomeList(props: NativeHomeListProps) {
 
 function UIKitNativeHomeList({
   Component: UIKitHomeList,
-  alarmTrayContent,
   topCards,
   editTopItems,
   onReorderTop,
@@ -165,11 +162,6 @@ function UIKitNativeHomeList({
 
   return (
     <View style={{ flex: 1 }}>
-      {alarmTrayContent ? (
-        <View style={{ paddingHorizontal: 16, paddingTop: 6 }}>
-          {alarmTrayContent}
-        </View>
-      ) : null}
       <UIKitHomeList
         style={{ flex: 1 }}
         topCards={uikitTopCards}
@@ -256,7 +248,6 @@ function UIKitNativeHomeList({
 }
 
 function SwiftUINativeHomeList({
-  alarmTrayContent,
   topCards,
   editTopItems,
   onReorderTop,
@@ -675,11 +666,6 @@ function SwiftUINativeHomeList({
                   listRowInsets({ top: 0, leading: 0, bottom: 0, trailing: 0 }),
                 ]}
               >
-                {alarmTrayContent ? (
-                  <RNHostView matchContents={{ vertical: true }}>
-                    {alarmTrayContent}
-                  </RNHostView>
-                ) : null}
                 {cardRows.map(([left, right]) => (
                   <HStack key={left.key} spacing={8}>
                     {renderTopCard(left)}

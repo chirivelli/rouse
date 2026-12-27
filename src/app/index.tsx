@@ -17,7 +17,6 @@ import {
   View,
 } from 'react-native';
 
-import { AlarmTray } from '../components/AlarmTray';
 import { AppIcon, type IconName, resolveIconName } from '../components/AppIcon';
 import {
   Screen,
@@ -517,15 +516,6 @@ export default function HomeScreen() {
         if (w > 0 && w !== gridContainerW) setGridContainerW(w);
       }}
     >
-      {!editing && (
-        <AlarmTray
-          next={counts.next}
-          lines={counts.next ? [counts.next] : []}
-          showDates
-          onOpen={(id) => router.push({ pathname: '/task/[id]', params: { id } })}
-        />
-      )}
-
       {/* Smart Lists & Pinned Lists: 2-column Native Liquid Glass grid (normal) or unified reorder card (edit mode) */}
       {editing ? (
         <View style={useNativeList ? undefined : s.editSection}>
@@ -830,16 +820,6 @@ export default function HomeScreen() {
 
       {useNativeList ? (
         <NativeHomeList
-          alarmTrayContent={
-            !editing && counts.next ? (
-              <AlarmTray
-                next={counts.next}
-                lines={[counts.next]}
-                showDates
-                onOpen={(id) => router.push({ pathname: '/task/[id]', params: { id } })}
-              />
-            ) : null
-          }
           topCards={nativeTopCards}
           editTopItems={nativeEditTopItems}
           onReorderTop={reorderTopGrid}

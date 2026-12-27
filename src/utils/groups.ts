@@ -234,10 +234,9 @@ export interface HomeCounts {
   alarms: number;
   deleted: number;
   byList: Map<string, number>;
-  next: TaskItem | null;
 }
 
-/** Single-pass computation of all Home screen smart-list counts, per-list counts, and next alarm. */
+/** Single-pass computation of all Home screen smart-list counts and per-list counts. */
 export function computeHomeCounts(
   tasks: TaskItem[],
   nowMs: number,
@@ -246,7 +245,6 @@ export function computeHomeCounts(
   const todayStart = startOfDay(nowMs);
   const tomorrowStart = todayStart + DAY_MS;
   const tomorrowEnd = tomorrowStart + DAY_MS;
-  const alarmCutoff = nowMs - 60_000;
 
   let inbox = 0;
   let today = 0;
@@ -257,9 +255,6 @@ export function computeHomeCounts(
   let alarms = 0;
   let deleted = 0;
   const byList = new Map<string, number>();
-
-  let next: TaskItem | null = null;
-  let nextTime = Infinity;
 
   for (const t of tasks) {
     if (t.deletedAt) {
@@ -296,13 +291,9 @@ export function computeHomeCounts(
       }
       if (t.alertMode !== 'none') {
         alarms += 1;
-        if (t.alertMode === 'alarm' && time >= alarmCutoff && time < nextTime) {
-          next = t;
-          nextTime = time;
-        }
       }
     }
   }
 
-  return { inbox, today, upcoming, completed, tomorrow, all, alarms, deleted, byList, next };
+  return { inbox, today, upcoming, completed, tomorrow, all, alarms, deleted, byList };
 }
