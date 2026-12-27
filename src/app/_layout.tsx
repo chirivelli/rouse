@@ -48,7 +48,19 @@ export default function RootLayout() {
             <Stack.Screen name="completed" options={remindersHeaderOptions} />
             <Stack.Screen name="settings" />
             <Stack.Screen name="list/[id]" options={remindersHeaderOptions} />
-            <Stack.Screen name="task/[id]" />
+            <Stack.Screen
+            name="task/[id]"
+            options={{
+              presentation: 'modal',
+              headerShown: true,
+              headerLargeTitleEnabled: false,
+              headerTransparent: true,
+              title: 'Details',
+              contentStyle: {
+                backgroundColor: p.scheme === 'dark' ? '#151517' : '#F2F2F7',
+              },
+            }}
+          />
           </Stack>
         </TaskProvider>
       </ThemeProvider>
