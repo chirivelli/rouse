@@ -15,7 +15,7 @@ import {
 import { AppIcon } from '../components/AppIcon';
 import { Screen, ScreenHeader, SectionHeading } from '../components/Chrome';
 import { scheduleTestAlarm } from '../services/alertService';
-import { useTasks } from '../store/taskStore';
+import { useTaskActions, useTaskSettings } from '../store/taskStore';
 import { type Palette, usePalette } from '../theme/theme';
 import { INITIAL_TASK_SNOOZE_MINUTES, type AlertMode } from '../types/task';
 import { formatTimeShort } from '../utils/smartTimeParser';
@@ -32,7 +32,8 @@ const STATUS_COPY: Record<string, string> = {
 export default function SettingsScreen() {
   const p = usePalette();
   const s = useMemo(() => makeStyles(p), [p]);
-  const { settings, permissions, updateSettings, enableAlarmKit, enableNotifications } = useTasks();
+  const { settings, permissions } = useTaskSettings();
+  const { updateSettings, enableAlarmKit, enableNotifications } = useTaskActions();
   const [showAllDayPicker, setShowAllDayPicker] = useState(false);
 
   const allDayDate = useMemo(() => {

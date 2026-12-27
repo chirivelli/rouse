@@ -35,7 +35,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useTasks } from '../store/taskStore';
+import { useTaskActions, useTaskUI } from '../store/taskStore';
 import { blueGradient, depth, type Palette, usePalette } from '../theme/theme';
 import type { TaskItem } from '../types/task';
 import { AppIcon, type IconName } from './AppIcon';
@@ -168,7 +168,8 @@ export function TaskScrollView({
   contentContainerStyle,
   ...rest
 }: ScrollViewProps) {
-  const { expandedTaskId, setExpandedTaskId } = useTasks();
+  const { expandedTaskId } = useTaskUI();
+  const { setExpandedTaskId } = useTaskActions();
   const dropCtx = useContext(DropRegistryContext);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const scrollYRef = useRef(0);
@@ -319,7 +320,8 @@ export function Screen({
 }) {
   const p = usePalette();
   const insets = useSafeAreaInsets();
-  const { expandedTaskId, setExpandedTaskId, startDraftTask } = useTasks();
+  const { expandedTaskId } = useTaskUI();
+  const { setExpandedTaskId, startDraftTask } = useTaskActions();
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [taskDragOverlay, setTaskDragOverlay] = useState<DragTaskOverlayState | null>(null);

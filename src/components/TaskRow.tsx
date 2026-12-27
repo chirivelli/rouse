@@ -15,7 +15,12 @@ import {
   View,
 } from 'react-native';
 
-import { useTasks } from '../store/taskStore';
+import {
+  useLists,
+  useTaskActions,
+  useTaskSettings,
+  useTaskUI,
+} from '../store/taskStore';
 import { depth, type Palette, usePalette } from '../theme/theme';
 import type { AlertMode, ChecklistItem, RepeatRule, TaskItem } from '../types/task';
 import { effectiveAlertTime, effectiveTime, startOfDay } from '../utils/groups';
@@ -75,16 +80,10 @@ export function TaskRow({
   const s = useMemo(() => makeStyles(p), [p]);
   const isReminders = variant === 'reminders';
   const resolvedAccent = accentColor ?? p.blue;
-  const {
-    lists,
-    updateTask,
-    deleteTask,
-    settings,
-    expandedTaskId,
-    draftTaskId,
-    setExpandedTaskId,
-    clearDraftId,
-  } = useTasks();
+  const { lists, listsById } = useLists();
+  const { settings } = useTaskSettings();
+  const { expandedTaskId, draftTaskId } = useTaskUI();
+  const { updateTask, deleteTask, setExpandedTaskId, clearDraftId } = useTaskActions();
 
   const expanded = expandedTaskId === task.id;
   const dimmed = expandedTaskId !== null && !expanded;
@@ -242,10 +241,10 @@ export function TaskRow({
   const contextLabel = useMemo(() => {
     if (hideContext) return undefined;
     if (task.listId) {
-      return lists.find((l) => l.id === task.listId)?.name;
+      return listsById.get(task.listId)?.name;
     }
     return undefined;
-  }, [hideContext, task.listId, lists]);
+  }, [hideContext, task.listId, listsById]);
 
   const now = Date.now();
   const time = effectiveTime(task);

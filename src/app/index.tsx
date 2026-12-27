@@ -33,7 +33,12 @@ import {
   type NativeTopGridCard,
 } from '../components/NativeHomeList';
 import { QuickFindModal } from '../components/QuickFindModal';
-import { useTasks } from '../store/taskStore';
+import {
+  useLists,
+  useTaskActions,
+  useTaskData,
+  useTaskSettings,
+} from '../store/taskStore';
 import { depth, type Palette, usePalette } from '../theme/theme';
 import type { ListItem, SmartListConfig, SmartListId } from '../types/task';
 import { computeHomeCounts } from '../utils/groups';
@@ -160,17 +165,17 @@ export default function HomeScreen() {
   const p = usePalette();
   const s = useMemo(() => makeStyles(p), [p]);
   const { width: screenW } = useWindowDimensions();
+  const { tasks } = useTaskData();
+  const { lists } = useLists();
+  const { settings } = useTaskSettings();
   const {
-    tasks,
-    lists,
-    settings,
     addList,
     updateList,
     deleteList,
     reorderLists,
     startDraftTask,
     updateSettings,
-  } = useTasks();
+  } = useTaskActions();
 
   const [editing, setEditing] = useState(false);
   const [reordering, setReordering] = useState(false);

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { useTasks } from '../store/taskStore';
+import { useTaskActions } from '../store/taskStore';
 import { usePalette } from '../theme/theme';
 import { AppIcon } from './AppIcon';
 
@@ -21,7 +21,7 @@ export function EmptyState({
   showExamples?: boolean;
 }) {
   const p = usePalette();
-  const { startDraftTask } = useTasks();
+  const { startDraftTask } = useTaskActions();
 
   return (
     <View style={styles.wrap}>

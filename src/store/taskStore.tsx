@@ -48,7 +48,69 @@ const LEGACY_STORAGE_KEYS = [
 ];
 const SETTINGS_STORAGE_KEY = '@rouse/settings/v1';
 
-interface AddTaskInput {
+/**
+ * Per-key serialized AsyncStorage writer that coalesces burst writes so
+ * out-of-order writes can never overwrite newer state.
+ */
+function createStorageWriter<T>(key: string) {
+  let hasPending = false;
+  let pendingValue: T | undefined;
+  let flushing: Promise<void> | null = null;
+
+  const flush = async () => {
+    while (hasPending) {
+      const value = pendingValue as T;
+      hasPending = false;
+      pendingValue = undefined;
+      try {
+        await AsyncStorage.setItem(key, JSON.stringify(value));
+      } catch {
+        // Ignore storage write error
+      }
+    }
+  };
+
+  return (value: T): Promise<void> => {
+    pendingValue = value;
+    hasPending = true;
+    if (!flushing) {
+      flushing = flush().finally(() => {
+        flushing = null;
+        if (hasPending) {
+          flushing = flush().finally(() => {
+            flushing = null;
+          });
+        }
+      });
+    }
+    return flushing;
+  };
+}
+
+function needsAlertReschedule(prev: TaskItem, next: TaskItem): boolean {
+  const hadHandle = Boolean(prev.nativeAlarmId || prev.notificationId);
+  const wantsAlert =
+    !next.completed &&
+    !next.deletedAt &&
+    next.alertMode !== 'none' &&
+    Boolean(next.snoozedUntil ?? next.dueAt);
+
+  if (!hadHandle && !wantsAlert) return false;
+  if (hadHandle !== wantsAlert) return true;
+
+  return (
+    prev.dueAt !== next.dueAt ||
+    prev.hasTime !== next.hasTime ||
+    prev.alertMode !== next.alertMode ||
+    prev.snoozeMinutes !== next.snoozeMinutes ||
+    prev.snoozedUntil !== next.snoozedUntil ||
+    prev.title !== next.title ||
+    prev.notes !== next.notes ||
+    prev.listId !== next.listId
+  );
+}
+
+export interface AddTaskInput {
   title: string;
   notes?: string;
   checklist?: ChecklistItem[];
@@ -60,7 +122,7 @@ interface AddTaskInput {
   detectedPhrase?: string;
 }
 
-interface UpdateTaskPatch {
+export interface UpdateTaskPatch {
   title?: string;
   notes?: string;
   checklist?: ChecklistItem[];
@@ -74,14 +136,28 @@ interface UpdateTaskPatch {
   snoozedUntil?: number | undefined;
 }
 
-interface TaskContextValue {
+export interface TaskDataContextValue {
   tasks: TaskItem[];
+  tasksById: ReadonlyMap<string, TaskItem>;
+  loaded: boolean;
+}
+
+export interface ListDataContextValue {
   lists: ListItem[];
+  listsById: ReadonlyMap<string, ListItem>;
+}
+
+export interface TaskSettingsContextValue {
   settings: AppSettings;
   permissions: AlertPermissionState;
-  loaded: boolean;
+}
+
+export interface TaskUIContextValue {
   expandedTaskId: string | null;
   draftTaskId: string | null;
+}
+
+export interface TaskActionsContextValue {
   setExpandedTaskId: (id: string | null) => void;
   startDraftTask: (defaults?: {
     title?: string;
@@ -133,7 +209,18 @@ interface TaskContextValue {
   enableNotifications: () => Promise<void>;
 }
 
-const TaskContext = createContext<TaskContextValue | null>(null);
+export interface TaskContextValue
+  extends TaskDataContextValue,
+    ListDataContextValue,
+    TaskSettingsContextValue,
+    TaskUIContextValue,
+    TaskActionsContextValue {}
+
+const TaskDataContext = createContext<TaskDataContextValue | null>(null);
+const ListDataContext = createContext<ListDataContextValue | null>(null);
+const TaskSettingsContext = createContext<TaskSettingsContextValue | null>(null);
+const TaskUIContext = createContext<TaskUIContextValue | null>(null);
+const TaskActionsContext = createContext<TaskActionsContextValue | null>(null);
 
 export function TaskProvider({ children }: { children: React.ReactNode }) {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
@@ -149,40 +236,54 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   const [draftTaskId, setDraftTaskId] = useState<string | null>(null);
 
   const tasksRef = useRef<TaskItem[]>(tasks);
-  tasksRef.current = tasks;
-
   const listsRef = useRef<ListItem[]>(lists);
-  listsRef.current = lists;
-
+  const listsByIdRef = useRef<Map<string, ListItem>>(new Map());
   const settingsRef = useRef<AppSettings>(settings);
-  settingsRef.current = settings;
 
-  const persistTasks = useCallback(async (next: TaskItem[]) => {
+  const tasksWriterRef = useRef(createStorageWriter<TaskItem[]>(TASKS_STORAGE_KEY));
+  const listsWriterRef = useRef(createStorageWriter<ListItem[]>(LISTS_STORAGE_KEY));
+  const settingsWriterRef = useRef(createStorageWriter<AppSettings>(SETTINGS_STORAGE_KEY));
+
+  // Tracks per-task alert scheduling versions so out-of-order async schedule calls never clobber newer state
+  const scheduleVersionRef = useRef<Map<string, number>>(new Map());
+  const bumpScheduleVersion = useCallback((taskId: string): number => {
+    const next = (scheduleVersionRef.current.get(taskId) ?? 0) + 1;
+    scheduleVersionRef.current.set(taskId, next);
+    return next;
+  }, []);
+
+  const tasksById = useMemo<ReadonlyMap<string, TaskItem>>(() => {
+    const map = new Map<string, TaskItem>();
+    for (const t of tasks) map.set(t.id, t);
+    return map;
+  }, [tasks]);
+
+  const listsById = useMemo<ReadonlyMap<string, ListItem>>(() => {
+    const map = new Map<string, ListItem>();
+    for (const l of lists) map.set(l.id, l);
+    listsByIdRef.current = map;
+    return map;
+  }, [lists]);
+
+  const persistTasks = useCallback((next: TaskItem[]) => {
+    tasksRef.current = next;
     setTasks(next);
-    try {
-      await AsyncStorage.setItem(TASKS_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage write error
-    }
+    return tasksWriterRef.current(next);
   }, []);
 
-  const persistLists = useCallback(async (next: ListItem[]) => {
+  const persistLists = useCallback((next: ListItem[]) => {
+    listsRef.current = next;
+    const map = new Map<string, ListItem>();
+    for (const l of next) map.set(l.id, l);
+    listsByIdRef.current = map;
     setLists(next);
-    try {
-      await AsyncStorage.setItem(LISTS_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage write error
-    }
+    return listsWriterRef.current(next);
   }, []);
 
-  const persistSettings = useCallback(async (next: AppSettings) => {
+  const persistSettings = useCallback((next: AppSettings) => {
     settingsRef.current = next;
     setSettings(next);
-    try {
-      await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage write error
-    }
+    return settingsWriterRef.current(next);
   }, []);
 
   const syncHomeGridListPin = useCallback(
@@ -226,6 +327,22 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
 
       if (!active) return;
 
+      let hydratedLists: ListItem[] = [];
+      if (rawLists) {
+        try {
+          const parsed = JSON.parse(rawLists);
+          if (Array.isArray(parsed)) hydratedLists = parsed;
+        } catch {
+          hydratedLists = [];
+        }
+      }
+      const validListIds = new Set(hydratedLists.map((l) => l.id));
+      const pinnedListIds = new Set(
+        hydratedLists.filter((l) => l.pinned).map((l) => l.id)
+      );
+
+      let hydratedSettings: AppSettings = DEFAULT_SETTINGS;
+      let settingsDirty = false;
       if (rawSettings) {
         try {
           const parsed = JSON.parse(rawSettings) as Partial<AppSettings>;
@@ -250,34 +367,62 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
           } else {
             merged.smartLists = DEFAULT_SMART_LISTS;
           }
-          setSettings(merged);
+          // Prune orphaned or unpinned list keys from homeGridOrder
+          if (Array.isArray(merged.homeGridOrder)) {
+            const prunedOrder = merged.homeGridOrder.filter((key) => {
+              if (!key.startsWith('list:')) return true;
+              return pinnedListIds.has(key.slice(5));
+            });
+            if (prunedOrder.length !== merged.homeGridOrder.length) {
+              merged.homeGridOrder = prunedOrder;
+              settingsDirty = true;
+            }
+          }
+          hydratedSettings = merged;
         } catch {
-          setSettings(DEFAULT_SETTINGS);
+          hydratedSettings = DEFAULT_SETTINGS;
         }
       }
 
-      if (rawLists) {
-        try {
-          setLists(JSON.parse(rawLists));
-        } catch {
-          setLists([]);
-        }
-      } else {
-        setLists([]);
-      }
-
+      let hydratedTasks: TaskItem[] = [];
+      let tasksDirty = false;
       if (rawTasks) {
         try {
-          setTasks(JSON.parse(rawTasks));
+          const parsed = JSON.parse(rawTasks);
+          if (Array.isArray(parsed)) {
+            hydratedTasks = parsed.map((t: TaskItem) => {
+              let next = t;
+              if (t.listId && !validListIds.has(t.listId)) {
+                next = { ...next, listId: undefined };
+                tasksDirty = true;
+              }
+              if (next.checklist && next.checklist.length === 0) {
+                next = { ...next, checklist: undefined };
+                tasksDirty = true;
+              }
+              return next;
+            });
+          }
         } catch {
-          setTasks([]);
+          hydratedTasks = [];
         }
-      } else {
-        setTasks([]);
       }
 
+      const nextListsMap = new Map<string, ListItem>();
+      for (const l of hydratedLists) nextListsMap.set(l.id, l);
+      listsRef.current = hydratedLists;
+      listsByIdRef.current = nextListsMap;
+      tasksRef.current = hydratedTasks;
+      settingsRef.current = hydratedSettings;
+
+      setLists(hydratedLists);
+      setTasks(hydratedTasks);
+      setSettings(hydratedSettings);
       setPermissions(perms);
       setLoaded(true);
+
+      if (tasksDirty) void tasksWriterRef.current(hydratedTasks);
+      if (settingsDirty) void settingsWriterRef.current(hydratedSettings);
     })();
 
     return () => {
@@ -287,7 +432,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
 
   const resolveListName = useCallback((task: Pick<TaskItem, 'listId'>): string => {
     if (task.listId) {
-      const list = listsRef.current.find((l) => l.id === task.listId);
+      const list = listsByIdRef.current.get(task.listId);
       if (list) return list.name;
     }
     return 'Inbox';
@@ -413,26 +558,32 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         alertMode,
         snoozeMinutes,
         detectedPhrase: input.detectedPhrase,
+        scheduledBackend: 'none',
       };
 
-      const schedule = await scheduleTaskAlert(
-        draft,
-        resolveFireAt(draft),
-        resolveListName(draft)
-      );
-      const finalTask: TaskItem = {
-        ...draft,
-        nativeAlarmId: schedule.nativeAlarmId,
-        notificationId: schedule.notificationId,
-        scheduledBackend: schedule.backend,
-      };
+      let finalTask = draft;
+      if (draft.alertMode !== 'none' && draft.dueAt) {
+        const schedule = await scheduleTaskAlert(
+          draft,
+          resolveFireAt(draft),
+          resolveListName(draft)
+        );
+        finalTask = {
+          ...draft,
+          nativeAlarmId: schedule.nativeAlarmId,
+          notificationId: schedule.notificationId,
+          scheduledBackend: schedule.backend,
+        };
+        await persistTasks([finalTask, ...tasksRef.current]);
+        await refreshPermissions();
+      } else {
+        await persistTasks([finalTask, ...tasksRef.current]);
+      }
 
-      await persistTasks([finalTask, ...tasksRef.current]);
-      await refreshPermissions();
       triggerHaptic('medium');
       return finalTask;
     },
-    [persistTasks, refreshPermissions, resolveListName, triggerHaptic]
+    [persistTasks, refreshPermissions, resolveFireAt, resolveListName, triggerHaptic]
   );
 
   const updateTask = useCallback(
@@ -441,11 +592,18 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       if (!existing) return;
 
       const nextListId = 'listId' in patch ? patch.listId : existing.listId;
+      const nextChecklist =
+        'checklist' in patch
+          ? patch.checklist && patch.checklist.length > 0
+            ? patch.checklist
+            : undefined
+          : existing.checklist;
 
       const updatedDraft: TaskItem = {
         ...existing,
         ...patch,
         listId: nextListId,
+        checklist: nextChecklist,
         title: patch.title !== undefined ? patch.title.trim() : existing.title,
       };
 
@@ -466,29 +624,52 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         void RouseAlarmKit.endSnoozeLiveActivity(existing.id);
       }
 
-      // Optimistically reflect the update immediately so UI transitions (like drag-and-drop) are instant
+      const shouldReschedule = needsAlertReschedule(existing, updatedDraft);
+
+      // Optimistically reflect & persist immediately so UI transitions (like drag-and-drop) are instant
       const optimisticNext = tasksRef.current.map((t) =>
         t.id === id ? updatedDraft : t
       );
+
+      if (!shouldReschedule) {
+        await persistTasks(optimisticNext);
+        return;
+      }
+
+      tasksRef.current = optimisticNext;
       setTasks(optimisticNext);
 
+      const version = bumpScheduleVersion(id);
       const schedule = await scheduleTaskAlert(
         updatedDraft,
         resolveFireAt(updatedDraft),
         resolveListName(updatedDraft)
       );
-      const finalTask: TaskItem = {
-        ...updatedDraft,
-        nativeAlarmId: schedule.nativeAlarmId,
-        notificationId: schedule.notificationId,
-        scheduledBackend: schedule.backend,
-      };
 
-      const next = tasksRef.current.map((t) => (t.id === id ? finalTask : t));
+      // If a newer mutation superseded this schedule, cancel any newly-created handles and bail
+      if (scheduleVersionRef.current.get(id) !== version) {
+        await cancelTaskAlerts({
+          nativeAlarmId: schedule.nativeAlarmId,
+          notificationId: schedule.notificationId,
+        });
+        return;
+      }
+
+      // Merge only the alert-scheduling fields onto the latest task snapshot
+      const next = tasksRef.current.map((t) =>
+        t.id === id
+          ? {
+              ...t,
+              nativeAlarmId: schedule.nativeAlarmId,
+              notificationId: schedule.notificationId,
+              scheduledBackend: schedule.backend,
+            }
+          : t
+      );
       await persistTasks(next);
       await refreshPermissions();
     },
-    [persistTasks, refreshPermissions, resolveListName]
+    [bumpScheduleVersion, persistTasks, refreshPermissions, resolveFireAt, resolveListName]
   );
 
   const moveTask = useCallback(
@@ -526,6 +707,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       const existing = tasksRef.current.find((t) => t.id === id);
       if (!existing) return;
 
+      const version = bumpScheduleVersion(id);
       const nextCompleted = !existing.completed;
       const updatedDraft: TaskItem = {
         ...existing,
@@ -535,27 +717,46 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       };
 
       if (nextCompleted) {
-        await cancelTaskAlerts(existing);
-        void RouseAlarmKit.endSnoozeLiveActivity(existing.id);
         updatedDraft.nativeAlarmId = undefined;
         updatedDraft.notificationId = undefined;
         updatedDraft.scheduledBackend = 'none';
+        const next = tasksRef.current.map((t) => (t.id === id ? updatedDraft : t));
+        await persistTasks(next);
+        await cancelTaskAlerts(existing);
+        void RouseAlarmKit.endSnoozeLiveActivity(existing.id);
       } else {
+        const optimistic = tasksRef.current.map((t) => (t.id === id ? updatedDraft : t));
+        tasksRef.current = optimistic;
+        setTasks(optimistic);
+
         const schedule = await scheduleTaskAlert(
-        updatedDraft,
-        resolveFireAt(updatedDraft),
-        resolveListName(updatedDraft)
-      );
-        updatedDraft.nativeAlarmId = schedule.nativeAlarmId;
-        updatedDraft.notificationId = schedule.notificationId;
-        updatedDraft.scheduledBackend = schedule.backend;
+          updatedDraft,
+          resolveFireAt(updatedDraft),
+          resolveListName(updatedDraft)
+        );
+        if (scheduleVersionRef.current.get(id) !== version) {
+          await cancelTaskAlerts({
+            nativeAlarmId: schedule.nativeAlarmId,
+            notificationId: schedule.notificationId,
+          });
+          return;
+        }
+        const next = tasksRef.current.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                nativeAlarmId: schedule.nativeAlarmId,
+                notificationId: schedule.notificationId,
+                scheduledBackend: schedule.backend,
+              }
+            : t
+        );
+        await persistTasks(next);
       }
 
-      const next = tasksRef.current.map((t) => (t.id === id ? updatedDraft : t));
-      await persistTasks(next);
       triggerHaptic(nextCompleted ? 'success' : 'light');
     },
-    [persistTasks, resolveListName, triggerHaptic]
+    [bumpScheduleVersion, persistTasks, resolveFireAt, resolveListName, triggerHaptic]
   );
 
   const toggleAlertMode = useCallback(
@@ -581,6 +782,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       const existing = tasksRef.current.find((t) => t.id === id);
       if (!existing) return;
 
+      const version = bumpScheduleVersion(id);
       const snoozeMins =
         minutes ?? existing.snoozeMinutes ?? INITIAL_TASK_SNOOZE_MINUTES;
       const snoozedUntil = Date.now() + snoozeMins * 60 * 1000;
@@ -593,16 +795,30 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         alertMode: existing.alertMode === 'none' ? 'alarm' : existing.alertMode,
       };
 
+      const optimistic = tasksRef.current.map((t) => (t.id === id ? updatedDraft : t));
+      tasksRef.current = optimistic;
+      setTasks(optimistic);
+
       const listName = resolveListName(updatedDraft);
       const schedule = await scheduleTaskAlert(updatedDraft, snoozedUntil, listName);
-      const finalTask: TaskItem = {
-        ...updatedDraft,
-        nativeAlarmId: schedule.nativeAlarmId,
-        notificationId: schedule.notificationId,
-        scheduledBackend: schedule.backend,
-      };
+      if (scheduleVersionRef.current.get(id) !== version) {
+        await cancelTaskAlerts({
+          nativeAlarmId: schedule.nativeAlarmId,
+          notificationId: schedule.notificationId,
+        });
+        return;
+      }
 
-      const next = tasksRef.current.map((t) => (t.id === id ? finalTask : t));
+      const next = tasksRef.current.map((t) =>
+        t.id === id
+          ? {
+              ...t,
+              nativeAlarmId: schedule.nativeAlarmId,
+              notificationId: schedule.notificationId,
+              scheduledBackend: schedule.backend,
+            }
+          : t
+      );
       await persistTasks(next);
       void RouseAlarmKit.startSnoozeLiveActivity(
         existing.id,
@@ -614,7 +830,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       );
       triggerHaptic('medium');
     },
-    [persistTasks, resolveListName, triggerHaptic]
+    [bumpScheduleVersion, persistTasks, resolveListName, triggerHaptic]
   );
 
   const deleteTask = useCallback(
@@ -622,6 +838,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       const existing = tasksRef.current.find((t) => t.id === id);
       if (!existing) return;
 
+      bumpScheduleVersion(id);
       await cancelTaskAlerts(existing);
       void RouseAlarmKit.endSnoozeLiveActivity(existing.id);
 
@@ -645,7 +862,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       }
       triggerHaptic('light');
     },
-    [persistTasks, triggerHaptic]
+    [bumpScheduleVersion, persistTasks, triggerHaptic]
   );
 
   const restoreTask = useCallback(
@@ -653,27 +870,48 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       const existing = tasksRef.current.find((t) => t.id === id);
       if (!existing || !existing.deletedAt) return;
 
+      const version = bumpScheduleVersion(id);
       const restoredDraft: TaskItem = {
         ...existing,
         deletedAt: undefined,
       };
 
       if (!restoredDraft.completed && restoredDraft.dueAt && restoredDraft.alertMode !== 'none') {
+        const optimistic = tasksRef.current.map((t) => (t.id === id ? restoredDraft : t));
+        tasksRef.current = optimistic;
+        setTasks(optimistic);
+
         const schedule = await scheduleTaskAlert(
           restoredDraft,
           resolveFireAt(restoredDraft),
           resolveListName(restoredDraft)
         );
-        restoredDraft.nativeAlarmId = schedule.nativeAlarmId;
-        restoredDraft.notificationId = schedule.notificationId;
-        restoredDraft.scheduledBackend = schedule.backend;
+        if (scheduleVersionRef.current.get(id) !== version) {
+          await cancelTaskAlerts({
+            nativeAlarmId: schedule.nativeAlarmId,
+            notificationId: schedule.notificationId,
+          });
+          return;
+        }
+        const next = tasksRef.current.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                nativeAlarmId: schedule.nativeAlarmId,
+                notificationId: schedule.notificationId,
+                scheduledBackend: schedule.backend,
+              }
+            : t
+        );
+        await persistTasks(next);
+      } else {
+        const next = tasksRef.current.map((t) => (t.id === id ? restoredDraft : t));
+        await persistTasks(next);
       }
 
-      const next = tasksRef.current.map((t) => (t.id === id ? restoredDraft : t));
-      await persistTasks(next);
       triggerHaptic('light');
     },
-    [persistTasks, resolveListName, triggerHaptic]
+    [bumpScheduleVersion, persistTasks, resolveFireAt, resolveListName, triggerHaptic]
   );
 
   const emptyDeleted = useCallback(async () => {
@@ -757,7 +995,6 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      listsRef.current = next;
       await persistLists(next);
 
       if (homeGridOrder !== undefined) {
@@ -819,28 +1056,47 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         patch.defaultAllDayMinutes !== undefined &&
         patch.defaultAllDayMinutes !== prevAllDay
       ) {
-        const updatedTasks = await Promise.all(
-          tasksRef.current.map(async (t) => {
-            if (t.completed || t.deletedAt || t.hasTime !== false || !t.dueAt || t.alertMode === 'none') {
-              return t;
-            }
+        const targets = tasksRef.current.filter(
+          (t) =>
+            !t.completed &&
+            !t.deletedAt &&
+            t.hasTime === false &&
+            Boolean(t.dueAt) &&
+            t.alertMode !== 'none'
+        );
+        if (targets.length === 0) return;
+
+        const updates = new Map<
+          string,
+          { nativeAlarmId?: string; notificationId?: string; scheduledBackend: TaskItem['scheduledBackend'] }
+        >();
+        await Promise.all(
+          targets.map(async (t) => {
+            const version = bumpScheduleVersion(t.id);
             const schedule = await scheduleTaskAlert(
               t,
               resolveFireAt(t),
               resolveListName(t)
             );
-            return {
-              ...t,
-              nativeAlarmId: schedule.nativeAlarmId,
-              notificationId: schedule.notificationId,
-              scheduledBackend: schedule.backend,
-            };
+            if (scheduleVersionRef.current.get(t.id) === version) {
+              updates.set(t.id, {
+                nativeAlarmId: schedule.nativeAlarmId,
+                notificationId: schedule.notificationId,
+                scheduledBackend: schedule.backend,
+              });
+            }
           })
         );
-        await persistTasks(updatedTasks);
+        if (updates.size > 0) {
+          const next = tasksRef.current.map((t) => {
+            const u = updates.get(t.id);
+            return u ? { ...t, ...u } : t;
+          });
+          await persistTasks(next);
+        }
       }
     },
-    [persistSettings, persistTasks, resolveFireAt, resolveListName]
+    [bumpScheduleVersion, persistSettings, persistTasks, resolveFireAt, resolveListName]
   );
 
   const enableAlarmKit = useCallback(async () => {
@@ -984,15 +1240,28 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     };
   }, [loaded, persistTasks, resolveListName]);
 
-  const value = useMemo<TaskContextValue>(
+  const dataValue = useMemo<TaskDataContextValue>(
+    () => ({ tasks, tasksById, loaded }),
+    [tasks, tasksById, loaded]
+  );
+
+  const listDataValue = useMemo<ListDataContextValue>(
+    () => ({ lists, listsById }),
+    [lists, listsById]
+  );
+
+  const settingsValue = useMemo<TaskSettingsContextValue>(
+    () => ({ settings, permissions }),
+    [settings, permissions]
+  );
+
+  const uiValue = useMemo<TaskUIContextValue>(
+    () => ({ expandedTaskId, draftTaskId }),
+    [expandedTaskId, draftTaskId]
+  );
+
+  const actionsValue = useMemo<TaskActionsContextValue>(
     () => ({
-      tasks,
-      lists,
-      settings,
-      permissions,
-      loaded,
-      expandedTaskId,
-      draftTaskId,
       setExpandedTaskId,
       startDraftTask,
       clearDraftId,
@@ -1016,13 +1285,6 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       enableNotifications,
     }),
     [
-      tasks,
-      lists,
-      settings,
-      permissions,
-      loaded,
-      expandedTaskId,
-      draftTaskId,
       startDraftTask,
       clearDraftId,
       addTask,
@@ -1046,13 +1308,59 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
-  return <TaskContext.Provider value={value}>{children}</TaskContext.Provider>;
+  return (
+    <TaskActionsContext.Provider value={actionsValue}>
+      <TaskSettingsContext.Provider value={settingsValue}>
+        <ListDataContext.Provider value={listDataValue}>
+          <TaskDataContext.Provider value={dataValue}>
+            <TaskUIContext.Provider value={uiValue}>
+              {children}
+            </TaskUIContext.Provider>
+          </TaskDataContext.Provider>
+        </ListDataContext.Provider>
+      </TaskSettingsContext.Provider>
+    </TaskActionsContext.Provider>
+  );
+}
+
+export function useTaskData(): TaskDataContextValue {
+  const ctx = useContext(TaskDataContext);
+  if (!ctx) throw new Error('useTaskData must be used inside TaskProvider');
+  return ctx;
+}
+
+export function useLists(): ListDataContextValue {
+  const ctx = useContext(ListDataContext);
+  if (!ctx) throw new Error('useLists must be used inside TaskProvider');
+  return ctx;
+}
+
+export function useTaskSettings(): TaskSettingsContextValue {
+  const ctx = useContext(TaskSettingsContext);
+  if (!ctx) throw new Error('useTaskSettings must be used inside TaskProvider');
+  return ctx;
+}
+
+export function useTaskUI(): TaskUIContextValue {
+  const ctx = useContext(TaskUIContext);
+  if (!ctx) throw new Error('useTaskUI must be used inside TaskProvider');
+  return ctx;
+}
+
+export function useTaskActions(): TaskActionsContextValue {
+  const ctx = useContext(TaskActionsContext);
+  if (!ctx) throw new Error('useTaskActions must be used inside TaskProvider');
+  return ctx;
 }
 
 export function useTasks(): TaskContextValue {
-  const ctx = useContext(TaskContext);
-  if (!ctx) {
-    throw new Error('useTasks must be used inside TaskProvider');
-  }
-  return ctx;
+  const data = useTaskData();
+  const listData = useLists();
+  const settings = useTaskSettings();
+  const ui = useTaskUI();
+  const actions = useTaskActions();
+  return useMemo(
+    () => ({ ...data, ...listData, ...settings, ...ui, ...actions }),
+    [data, listData, settings, ui, actions]
+  );
 }

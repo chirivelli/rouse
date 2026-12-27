@@ -17,7 +17,7 @@ import { AppIcon, type IconName, resolveIconName } from '../../components/AppIco
 import { Checkbox } from '../../components/Checkbox';
 import { CircleButton, Screen } from '../../components/Chrome';
 import { DateTimePicker } from '../../components/DateTimePicker';
-import { useTasks } from '../../store/taskStore';
+import { useLists, useTaskActions, useTaskData } from '../../store/taskStore';
 import { blueGradient, depth, type Palette, usePalette } from '../../theme/theme';
 import { INITIAL_TASK_SNOOZE_MINUTES, type AlertMode } from '../../types/task';
 
@@ -25,17 +25,11 @@ export default function TaskDetailScreen() {
   const { id, action } = useLocalSearchParams<{ id: string; action?: string }>();
   const p = usePalette();
   const s = useMemo(() => makeStyles(p), [p]);
-  const {
-    tasks,
-    lists,
-    loaded,
-    updateTask,
-    deleteTask,
-    toggleComplete,
-    snoozeTask,
-  } = useTasks();
+  const { tasksById, loaded } = useTaskData();
+  const { lists } = useLists();
+  const { updateTask, deleteTask, toggleComplete, snoozeTask } = useTaskActions();
 
-  const task = useMemo(() => tasks.find((t) => t.id === id), [tasks, id]);
+  const task = id ? tasksById.get(id) : undefined;
 
   const [title, setTitle] = useState(task?.title ?? '');
   const [notes, setNotes] = useState(task?.notes ?? '');

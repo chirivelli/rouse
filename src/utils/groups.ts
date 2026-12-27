@@ -44,8 +44,15 @@ export function selectToday(
   retainIds?: ReadonlySet<string>,
   defaultAllDayMinutes: number = DEFAULT_ALL_DAY_MINUTES
 ) {
-  const dayStart = startOfDay(nowMs);
-  const dayEnd = dayStart + DAY_MS;
+  const nowDate = new Date(nowMs);
+  const y = nowDate.getFullYear();
+  const m = nowDate.getMonth();
+  const d = nowDate.getDate();
+  const dayEnd = new Date(y, m, d + 1).getTime();
+  const morningStart = new Date(y, m, d, 5).getTime();
+  const afternoonStart = new Date(y, m, d, 12).getTime();
+  const eveningStart = new Date(y, m, d, 17).getTime();
+  const nightStart = new Date(y, m, d, 21).getTime();
 
   const overdue: TaskItem[] = [];
   const morning: TaskItem[] = [];
@@ -55,24 +62,28 @@ export function selectToday(
 
   for (const t of tasks) {
     if (!isOpenOrRetained(t, retainIds)) continue;
-    const alertTime = effectiveAlertTime(t, defaultAllDayMinutes);
-    if (!alertTime || alertTime >= dayEnd) continue;
+    const rawTime = effectiveTime(t);
+    if (!rawTime || rawTime >= dayEnd) continue;
+    const alertTime =
+      !t.snoozedUntil && t.hasTime === false
+        ? effectiveAlertTime(t, defaultAllDayMinutes)!
+        : rawTime;
+    if (alertTime >= dayEnd) continue;
     if (alertTime < nowMs) {
       overdue.push(t);
       continue;
     }
-    const hour = new Date(alertTime).getHours();
-    if (hour >= 5 && hour < 12) morning.push(t);
-    else if (hour >= 12 && hour < 17) afternoon.push(t);
-    else if (hour >= 17 && hour < 21) evening.push(t);
+    if (alertTime >= morningStart && alertTime < afternoonStart) morning.push(t);
+    else if (alertTime >= afternoonStart && alertTime < eveningStart) afternoon.push(t);
+    else if (alertTime >= eveningStart && alertTime < nightStart) evening.push(t);
     else night.push(t);
   }
 
-  overdue.sort(byTime);
-  morning.sort(byTime);
-  afternoon.sort(byTime);
-  evening.sort(byTime);
-  night.sort(byTime);
+  if (overdue.length > 1) overdue.sort(byTime);
+  if (morning.length > 1) morning.sort(byTime);
+  if (afternoon.length > 1) afternoon.sort(byTime);
+  if (evening.length > 1) evening.sort(byTime);
+  if (night.length > 1) night.sort(byTime);
   return { overdue, morning, afternoon, evening, night };
 }
 
@@ -267,14 +278,17 @@ export function computeHomeCounts(
       byList.set(t.listId, (byList.get(t.listId) ?? 0) + 1);
     }
 
-    const alertTime = effectiveAlertTime(t, defaultAllDayMinutes);
-    if (alertTime && alertTime < tomorrowStart) {
-      today += 1;
-    }
-
     const time = effectiveTime(t);
     if (time) {
-      if (time >= tomorrowStart) {
+      if (time < tomorrowStart) {
+        const alertTime =
+          !t.snoozedUntil && t.hasTime === false
+            ? effectiveAlertTime(t, defaultAllDayMinutes)!
+            : time;
+        if (alertTime < tomorrowStart) {
+          today += 1;
+        }
+      } else {
         upcoming += 1;
         if (time < tomorrowEnd) {
           tomorrow += 1;

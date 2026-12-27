@@ -15,7 +15,7 @@ import {
 } from 'react-native';
 
 import { AppIcon } from './AppIcon';
-import { useTasks } from '../store/taskStore';
+import { useLists, useTaskActions, useTaskSettings } from '../store/taskStore';
 import { blueGradient, depth, type Palette, usePalette } from '../theme/theme';
 import type { AlertMode, ChecklistItem } from '../types/task';
 import {
@@ -45,7 +45,9 @@ export function QuickAddModal({
 }: QuickAddModalProps) {
   const p = usePalette();
   const s = useMemo(() => makeStyles(p), [p]);
-  const { addTask, lists, settings } = useTasks();
+  const { lists, listsById } = useLists();
+  const { settings } = useTaskSettings();
+  const { addTask } = useTaskActions();
 
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
@@ -79,10 +81,10 @@ export function QuickAddModal({
 
   const destinationLabel = useMemo(() => {
     if (listId) {
-      return lists.find((l) => l.id === listId)?.name ?? 'Inbox';
+      return listsById.get(listId)?.name ?? 'Inbox';
     }
     return 'Inbox';
-  }, [listId, lists]);
+  }, [listId, listsById]);
 
   const pickDestination = () => {
     void Haptics.selectionAsync();
