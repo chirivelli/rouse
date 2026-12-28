@@ -24,7 +24,8 @@ export interface RouseAlarmKitNativeModule {
     notes: string,
     listName: string,
     timestampMs: number,
-    snoozeMinutes: number
+    snoozeMinutes: number,
+    repeatWeekdays?: number[] | null
   ): Promise<ScheduledNativeAlarm>;
   cancelAlarm(alarmId: string): Promise<boolean>;
   stopAlarm(alarmId: string): Promise<boolean>;

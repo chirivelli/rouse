@@ -133,15 +133,11 @@ export function QuickFindModal({ visible, onClose }: QuickFindModalProps) {
     }
 
     for (const l of lists) {
-      if (
-        l.name.toLowerCase().includes(q) ||
-        l.notes?.toLowerCase().includes(q)
-      ) {
+      if (l.name.toLowerCase().includes(q)) {
         out.push({
           key: `list-${l.id}`,
           kind: 'list',
           label: l.name,
-          subtitle: l.notes,
           icon: l.icon,
           color: l.color,
           href: { pathname: '/list/[id]', params: { id: l.id } },
@@ -160,15 +156,16 @@ export function QuickFindModal({ visible, onClose }: QuickFindModalProps) {
 
       const subtitle = t.listId ? listById.get(t.listId) : undefined;
 
+      const isCompleted = Boolean(t.completedAt);
       const item: SearchResult = {
         key: `task-${t.id}`,
         kind: 'task',
         label: t.title,
         subtitle,
-        completed: t.completed,
+        completed: isCompleted,
         href: { pathname: '/task/[id]', params: { id: t.id } },
       };
-      if (t.completed) doneMatches.push(item);
+      if (isCompleted) doneMatches.push(item);
       else openMatches.push(item);
     }
 

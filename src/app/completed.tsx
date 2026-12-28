@@ -110,7 +110,7 @@ export default function CompletedScreen() {
                   accentColor={accentColor}
                   showDate
                   onToggle={() =>
-                    handleToggle(t.id, t.completed, toggleComplete, {
+                    handleToggle(t.id, Boolean(t.completedAt), toggleComplete, {
                       retainWhen: 'uncomplete',
                     })
                   }

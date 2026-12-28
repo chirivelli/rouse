@@ -35,22 +35,30 @@ import {
   type RepeatRule,
   type TaskItem,
 } from '../types/task';
+import {
+  dueToAlertTimestamp,
+  dueToTimestamp,
+  splitDueTimestamp,
+} from '../utils/due';
 import { computeNextOccurrence } from '../utils/repeat';
 
 function needsAlertReschedule(prev: TaskItem, next: TaskItem): boolean {
   const hadHandle = Boolean(prev.nativeAlarmId || prev.notificationId);
   const wantsAlert =
-    !next.completed &&
+    !next.completedAt &&
     !next.deletedAt &&
     next.alertMode !== 'none' &&
-    Boolean(next.snoozedUntil ?? next.dueAt);
+    Boolean(next.snoozedUntil ?? next.dueDate);
 
   if (!hadHandle && !wantsAlert) return false;
   if (hadHandle !== wantsAlert) return true;
 
   return (
-    prev.dueAt !== next.dueAt ||
-    prev.hasTime !== next.hasTime ||
+    prev.dueDate !== next.dueDate ||
+    prev.dueTime !== next.dueTime ||
+    prev.repeat !== next.repeat ||
+    prev.repeatCustom !== next.repeatCustom ||
+    prev.repeatEndAt !== next.repeatEndAt ||
     prev.alertMode !== next.alertMode ||
     prev.snoozeMinutes !== next.snoozeMinutes ||
     prev.snoozedUntil !== next.snoozedUntil ||
@@ -64,8 +72,8 @@ export interface AddTaskInput {
   title: string;
   notes?: string;
   listId?: string;
-  dueAt?: number;
-  hasTime?: boolean;
+  dueDate?: string;
+  dueTime?: string;
   alertMode?: AlertMode;
   snoozeMinutes?: number;
   detectedPhrase?: string;
@@ -75,8 +83,8 @@ export interface UpdateTaskPatch {
   title?: string;
   notes?: string;
   listId?: string | undefined;
-  dueAt?: number | undefined;
-  hasTime?: boolean | undefined;
+  dueDate?: string | undefined;
+  dueTime?: string | undefined;
   repeat?: RepeatRule | undefined;
   repeatCustom?: CustomRepeatConfig | undefined;
   repeatEndAt?: number | undefined;
@@ -111,8 +119,8 @@ export interface TaskActionsContextValue {
   startDraftTask: (defaults?: {
     title?: string;
     listId?: string;
-    dueAt?: number;
-    hasTime?: boolean;
+    dueDate?: string;
+    dueTime?: string;
     insertBeforeTaskId?: string;
     insertAfterTaskId?: string;
   }) => Promise<string>;
@@ -134,7 +142,7 @@ export interface TaskActionsContextValue {
   emptyDeleted: () => Promise<void>;
   clearCompleted: () => Promise<void>;
   addList: (
-    input: string | { name: string; notes?: string; icon?: string; color?: string; pinned?: boolean }
+    input: string | { name: string; icon?: string; color?: string; pinned?: boolean }
   ) => Promise<ListItem>;
   updateList: (
     id: string,
@@ -142,7 +150,6 @@ export interface TaskActionsContextValue {
       | string
       | {
           name?: string;
-          notes?: string;
           icon?: string;
           color?: string;
           pinned?: boolean;
@@ -192,6 +199,18 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
 
   // Tracks per-task alert scheduling versions so out-of-order async schedule calls never clobber newer state
   const scheduleVersionRef = useRef<Map<string, number>>(new Map());
+  // Tracks recently spawned next-occurrences so an immediate undo/uncheck cleanly reverts instead of forking
+  const lastSpawnedByCompletedIdRef = useRef<
+    Map<
+      string,
+      {
+        spawnedId: string;
+        repeat: RepeatRule;
+        repeatCustom?: CustomRepeatConfig;
+        repeatEndAt?: number;
+      }
+    >
+  >(new Map());
   const bumpScheduleVersion = useCallback((taskId: string): number => {
     const next = (scheduleVersionRef.current.get(taskId) ?? 0) + 1;
     scheduleVersionRef.current.set(taskId, next);
@@ -227,9 +246,10 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const persistSettings = useCallback((next: AppSettings) => {
-    settingsRef.current = next;
-    setSettings(next);
-    return rouseRepository.saveSettings(next);
+    const stamped: AppSettings = { ...next, updatedAt: Date.now() };
+    settingsRef.current = stamped;
+    setSettings(stamped);
+    return rouseRepository.saveSettings(stamped);
   }, []);
 
   const syncHomeGridListPin = useCallback(
@@ -298,16 +318,16 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const resolveFireAt = useCallback(
-    (task: Pick<TaskItem, 'dueAt' | 'hasTime'>, overrideFireAt?: number): number | undefined => {
+    (
+      task: Pick<TaskItem, 'dueDate' | 'dueTime'>,
+      overrideFireAt?: number
+    ): number | undefined => {
       if (overrideFireAt !== undefined) return overrideFireAt;
-      if (!task.dueAt) return undefined;
-      if (task.hasTime === false) {
-        const d = new Date(task.dueAt);
-        const mins = settingsRef.current.defaultAllDayMinutes ?? 9 * 60;
-        d.setHours(Math.floor(mins / 60), mins % 60, 0, 0);
-        return d.getTime();
-      }
-      return task.dueAt;
+      return dueToAlertTimestamp(
+        task.dueDate,
+        task.dueTime,
+        settingsRef.current.defaultAllDayMinutes ?? 9 * 60
+      );
     },
     []
   );
@@ -327,8 +347,8 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     async (defaults?: {
       title?: string;
       listId?: string;
-      dueAt?: number;
-      hasTime?: boolean;
+      dueDate?: string;
+      dueTime?: string;
       insertBeforeTaskId?: string;
       insertAfterTaskId?: string;
     }): Promise<string> => {
@@ -337,7 +357,8 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       const current = prevDraftId
         ? tasksRef.current.filter((t) => !(t.id === prevDraftId && !t.title.trim()))
         : tasksRef.current;
-      let createdAt = Date.now();
+      const now = Date.now();
+      let createdAt = now;
       let insertIndex = current.length;
 
       if (defaults?.insertBeforeTaskId) {
@@ -362,16 +383,18 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      const isDateOnly = defaults?.hasTime === false;
+      const dueDate = defaults?.dueDate;
+      const dueTime = dueDate ? defaults?.dueTime : undefined;
+      const isDateOnly = Boolean(dueDate && !dueTime);
       const draft: TaskItem = {
         id: generateUuid(),
         title: defaults?.title ?? '',
-        completed: false,
         createdAt,
+        updatedAt: now,
         listId: defaults?.listId,
-        dueAt: defaults?.dueAt,
-        hasTime: defaults?.dueAt ? (isDateOnly ? false : true) : undefined,
-        alertMode: defaults?.dueAt
+        dueDate,
+        dueTime,
+        alertMode: dueDate
           ? isDateOnly
             ? 'notification'
             : settingsRef.current.defaultAlertMode
@@ -410,10 +433,13 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   const addTask = useCallback(
     async (input: AddTaskInput): Promise<TaskItem> => {
       const currentSettings = settingsRef.current;
-      const isDateOnly = input.hasTime === false;
+      const now = Date.now();
+      const dueDate = input.dueDate;
+      const dueTime = dueDate ? input.dueTime : undefined;
+      const isDateOnly = Boolean(dueDate && !dueTime);
       const alertMode: AlertMode =
         input.alertMode ??
-        (input.dueAt
+        (dueDate
           ? isDateOnly
             ? 'notification'
             : currentSettings.defaultAlertMode
@@ -424,11 +450,11 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         id: generateUuid(),
         title: input.title.trim(),
         notes: input.notes?.trim() || undefined,
-        completed: false,
-        createdAt: Date.now(),
+        createdAt: now,
+        updatedAt: now,
         listId: input.listId,
-        dueAt: input.dueAt,
-        hasTime: input.dueAt ? (isDateOnly ? false : true) : undefined,
+        dueDate,
+        dueTime,
         alertMode,
         snoozeMinutes,
         detectedPhrase: input.detectedPhrase,
@@ -436,7 +462,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       };
 
       let finalTask = draft;
-      if (draft.alertMode !== 'none' && draft.dueAt) {
+      if (draft.alertMode !== 'none' && draft.dueDate) {
         const schedule = await scheduleTaskAlert(
           draft,
           resolveFireAt(draft),
@@ -466,24 +492,36 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       if (!existing) return;
 
       const nextListId = 'listId' in patch ? patch.listId : existing.listId;
+      const nextDueDate = 'dueDate' in patch ? patch.dueDate : existing.dueDate;
+      const nextDueTime = nextDueDate
+        ? 'dueTime' in patch
+          ? patch.dueTime
+          : existing.dueTime
+        : undefined;
 
       const updatedDraft: TaskItem = {
         ...existing,
         ...patch,
         listId: nextListId,
+        dueDate: nextDueDate,
+        dueTime: nextDueTime,
         title: patch.title !== undefined ? patch.title.trim() : existing.title,
+        updatedAt: Date.now(),
       };
 
-      // Keep alertMode synced with dueAt: due tasks always notify unless marked Urgent/alarm;
+      // Keep alertMode synced with dueDate: due tasks always notify unless marked Urgent/alarm;
       // tasks without a due date have no alert.
-      if (!updatedDraft.dueAt) {
+      if (!updatedDraft.dueDate) {
         updatedDraft.alertMode = 'none';
       } else if (updatedDraft.alertMode === 'none') {
         updatedDraft.alertMode = 'notification';
       }
 
-      // Clear snooze if dueAt was manually changed or alert disabled
-      if ('dueAt' in patch && patch.dueAt !== existing.dueAt) {
+      // Clear snooze if due schedule was manually changed or alert disabled
+      const dueChanged =
+        ('dueDate' in patch && nextDueDate !== existing.dueDate) ||
+        ('dueTime' in patch && nextDueTime !== existing.dueTime);
+      if (dueChanged) {
         updatedDraft.snoozedUntil = undefined;
         void RouseAlarmKit.endSnoozeLiveActivity(existing.id);
       } else if (patch.alertMode === 'none') {
@@ -575,11 +613,12 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       if (!existing) return;
 
       const version = bumpScheduleVersion(id);
-      const nextCompleted = !existing.completed;
+      const now = Date.now();
+      const nextCompleted = !existing.completedAt;
       const updatedDraft: TaskItem = {
         ...existing,
-        completed: nextCompleted,
-        completedAt: nextCompleted ? Date.now() : existing.completedAt,
+        completedAt: nextCompleted ? now : undefined,
+        updatedAt: now,
         snoozedUntil: undefined,
       };
 
@@ -588,32 +627,61 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         updatedDraft.notificationId = undefined;
         updatedDraft.scheduledBackend = 'none';
 
-        // If this task repeats, spawn and schedule the next occurrence
+        // If this task repeats, detach the rule from the completed row and spawn the next occurrence
         let spawnedNext: TaskItem | null = null;
-        if (existing.repeat && existing.dueAt) {
+        const baseDueMs = dueToTimestamp(existing.dueDate, existing.dueTime);
+        if (existing.repeat && baseDueMs !== undefined) {
+          const seriesId = existing.seriesId ?? existing.id;
+          updatedDraft.seriesId = seriesId;
+          updatedDraft.occurrenceDate = existing.occurrenceDate ?? existing.dueDate;
+          updatedDraft.repeat = undefined;
+          updatedDraft.repeatCustom = undefined;
+          updatedDraft.repeatEndAt = undefined;
+
           const nextDueAt = computeNextOccurrence(
-            existing.dueAt,
+            baseDueMs,
             existing.repeat,
             existing.repeatCustom,
-            existing.repeatEndAt
+            existing.repeatEndAt,
+            now
           );
           if (nextDueAt !== undefined) {
-            spawnedNext = {
-              id: generateUuid(),
-              title: existing.title,
-              notes: existing.notes,
-              completed: false,
-              createdAt: Date.now(),
-              listId: existing.listId,
-              dueAt: nextDueAt,
-              hasTime: existing.hasTime,
-              repeat: existing.repeat,
-              repeatCustom: existing.repeatCustom,
-              repeatEndAt: existing.repeatEndAt,
-              alertMode: existing.alertMode,
-              snoozeMinutes: existing.snoozeMinutes,
-              scheduledBackend: 'none',
-            };
+            const { dueDate, dueTime } = splitDueTimestamp(
+              nextDueAt,
+              Boolean(existing.dueTime)
+            );
+            const alreadyExists = tasksRef.current.some(
+              (t) =>
+                !t.deletedAt &&
+                t.seriesId === seriesId &&
+                t.occurrenceDate === dueDate
+            );
+            if (!alreadyExists) {
+              spawnedNext = {
+                id: generateUuid(),
+                title: existing.title,
+                notes: existing.notes,
+                createdAt: now,
+                updatedAt: now,
+                listId: existing.listId,
+                dueDate,
+                dueTime,
+                repeat: existing.repeat,
+                repeatCustom: existing.repeatCustom,
+                repeatEndAt: existing.repeatEndAt,
+                seriesId,
+                occurrenceDate: dueDate,
+                alertMode: existing.alertMode,
+                snoozeMinutes: existing.snoozeMinutes,
+                scheduledBackend: 'none',
+              };
+              lastSpawnedByCompletedIdRef.current.set(id, {
+                spawnedId: spawnedNext.id,
+                repeat: existing.repeat,
+                repeatCustom: existing.repeatCustom,
+                repeatEndAt: existing.repeatEndAt,
+              });
+            }
           }
         }
 
@@ -651,9 +719,30 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
           await persistTasks(withSchedule);
         }
       } else {
-        const optimistic = tasksRef.current.map((t) => (t.id === id ? updatedDraft : t));
+        // If this was just checked off in the current session, cleanly revert the spawned next occurrence
+        const undoInfo = lastSpawnedByCompletedIdRef.current.get(id);
+        let spawnedToRemove: TaskItem | undefined;
+        if (undoInfo) {
+          lastSpawnedByCompletedIdRef.current.delete(id);
+          const candidate = tasksRef.current.find((t) => t.id === undoInfo.spawnedId);
+          if (candidate && !candidate.completedAt && !candidate.deletedAt) {
+            spawnedToRemove = candidate;
+            updatedDraft.repeat = undoInfo.repeat;
+            updatedDraft.repeatCustom = undoInfo.repeatCustom;
+            updatedDraft.repeatEndAt = undoInfo.repeatEndAt;
+          }
+        }
+
+        const optimistic = tasksRef.current
+          .filter((t) => !spawnedToRemove || t.id !== spawnedToRemove.id)
+          .map((t) => (t.id === id ? updatedDraft : t));
         tasksRef.current = optimistic;
         setTasks(optimistic);
+
+        if (spawnedToRemove) {
+          bumpScheduleVersion(spawnedToRemove.id);
+          await cancelTaskAlerts(spawnedToRemove);
+        }
 
         const schedule = await scheduleTaskAlert(
           updatedDraft,
@@ -692,7 +781,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
 
       const nextMode: AlertMode =
         existing.alertMode === 'alarm'
-          ? existing.dueAt
+          ? existing.dueDate
             ? 'notification'
             : 'none'
           : 'alarm';
@@ -711,11 +800,13 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       const version = bumpScheduleVersion(id);
       const snoozeMins =
         minutes ?? existing.snoozeMinutes ?? INITIAL_TASK_SNOOZE_MINUTES;
-      const snoozedUntil = Date.now() + snoozeMins * 60 * 1000;
+      const now = Date.now();
+      const snoozedUntil = now + snoozeMins * 60 * 1000;
 
       const updatedDraft: TaskItem = {
         ...existing,
-        completed: false,
+        completedAt: undefined,
+        updatedAt: now,
         snoozeMinutes: snoozeMins,
         snoozedUntil,
         alertMode: existing.alertMode === 'none' ? 'alarm' : existing.alertMode,
@@ -772,11 +863,13 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         const next = tasksRef.current.filter((t) => t.id !== id);
         await persistTasks(next);
       } else {
+        const now = Date.now();
         const next = tasksRef.current.map((t) =>
           t.id === id
             ? {
                 ...t,
-                deletedAt: Date.now(),
+                deletedAt: now,
+                updatedAt: now,
                 snoozedUntil: undefined,
                 nativeAlarmId: undefined,
                 notificationId: undefined,
@@ -800,9 +893,10 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       const restoredDraft: TaskItem = {
         ...existing,
         deletedAt: undefined,
+        updatedAt: Date.now(),
       };
 
-      if (!restoredDraft.completed && restoredDraft.dueAt && restoredDraft.alertMode !== 'none') {
+      if (!restoredDraft.completedAt && restoredDraft.dueDate && restoredDraft.alertMode !== 'none') {
         const optimistic = tasksRef.current.map((t) => (t.id === id ? restoredDraft : t));
         tasksRef.current = optimistic;
         setTasks(optimistic);
@@ -847,7 +941,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   }, [persistTasks, triggerHaptic]);
 
   const clearCompleted = useCallback(async () => {
-    const remaining = tasksRef.current.filter((t) => !t.completed || Boolean(t.deletedAt));
+    const remaining = tasksRef.current.filter((t) => !t.completedAt || Boolean(t.deletedAt));
     await persistTasks(remaining);
     triggerHaptic('light');
   }, [persistTasks, triggerHaptic]);
@@ -855,17 +949,18 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
   // Lists CRUD
   const addList = useCallback(
     async (
-      input: string | { name: string; notes?: string; icon?: string; color?: string; pinned?: boolean }
+      input: string | { name: string; icon?: string; color?: string; pinned?: boolean }
     ): Promise<ListItem> => {
       const data = typeof input === 'string' ? { name: input } : input;
+      const now = Date.now();
       const list: ListItem = {
         id: generateUuid(),
         name: data.name.trim(),
-        notes: data.notes?.trim() || undefined,
         icon: data.icon,
         color: data.color,
-        pinned: data.pinned ? true : undefined,
-        createdAt: Date.now(),
+        pinned: Boolean(data.pinned),
+        createdAt: now,
+        updatedAt: now,
       };
       await persistLists([...listsRef.current, list]);
       if (list.pinned) {
@@ -884,7 +979,6 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         | string
         | {
             name?: string;
-            notes?: string;
             icon?: string;
             color?: string;
             pinned?: boolean;
@@ -894,12 +988,14 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
     ) => {
       const data = typeof patch === 'string' ? { name: patch } : patch;
       const { unpinnedIndex, homeGridOrder, ...listPatch } = data;
+      const now = Date.now();
       let next = listsRef.current.map((l) =>
         l.id === id
           ? {
               ...l,
               ...listPatch,
               name: listPatch.name !== undefined ? listPatch.name.trim() : l.name,
+              updatedAt: now,
             }
           : l
       );
@@ -937,9 +1033,10 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
 
   const deleteList = useCallback(
     async (id: string) => {
+      const now = Date.now();
       const nextLists = listsRef.current.filter((l) => l.id !== id);
       const nextTasks = tasksRef.current.map((t) =>
-        t.listId === id ? { ...t, listId: undefined } : t
+        t.listId === id ? { ...t, listId: undefined, updatedAt: now } : t
       );
       await Promise.all([
         persistLists(nextLists),
@@ -984,10 +1081,9 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       ) {
         const targets = tasksRef.current.filter(
           (t) =>
-            !t.completed &&
+            !t.completedAt &&
             !t.deletedAt &&
-            t.hasTime === false &&
-            Boolean(t.dueAt) &&
+            Boolean(t.dueDate && !t.dueTime) &&
             t.alertMode !== 'none'
         );
         if (targets.length === 0) return;
@@ -1072,7 +1168,7 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
           | undefined;
         if (!data?.taskId) return;
         const task = tasksRef.current.find((t) => t.id === data.taskId);
-        if (task && !task.completed) {
+        if (task && !task.completedAt) {
           void RouseAlarmKit.startSnoozeLiveActivity(
             task.id,
             task.title,
@@ -1111,42 +1207,72 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
         const next: TaskItem[] = [];
 
         for (const t of tasksRef.current) {
-          if (idSet.has(t.id) && !t.completed) {
+          if (idSet.has(t.id) && !t.completedAt) {
+            const baseDueMs = dueToTimestamp(t.dueDate, t.dueTime);
+            const hasRepeat = Boolean(t.repeat && baseDueMs !== undefined);
+            const seriesId = hasRepeat ? (t.seriesId ?? t.id) : t.seriesId;
+
             next.push({
               ...t,
-              completed: true,
               completedAt: now,
+              updatedAt: now,
+              seriesId,
+              occurrenceDate: hasRepeat ? (t.occurrenceDate ?? t.dueDate) : t.occurrenceDate,
+              repeat: hasRepeat ? undefined : t.repeat,
+              repeatCustom: hasRepeat ? undefined : t.repeatCustom,
+              repeatEndAt: hasRepeat ? undefined : t.repeatEndAt,
               snoozedUntil: undefined,
               nativeAlarmId: undefined,
               notificationId: undefined,
               scheduledBackend: 'none' as const,
             });
-            if (t.repeat && t.dueAt) {
+            if (t.repeat && baseDueMs !== undefined && seriesId) {
               const nextDueAt = computeNextOccurrence(
-                t.dueAt,
+                baseDueMs,
                 t.repeat,
                 t.repeatCustom,
-                t.repeatEndAt
+                t.repeatEndAt,
+                now
               );
               if (nextDueAt !== undefined) {
-                const nextOcc: TaskItem = {
-                  id: generateUuid(),
-                  title: t.title,
-                  notes: t.notes,
-                  completed: false,
-                  createdAt: now,
-                  listId: t.listId,
-                  dueAt: nextDueAt,
-                  hasTime: t.hasTime,
-                  repeat: t.repeat,
-                  repeatCustom: t.repeatCustom,
-                  repeatEndAt: t.repeatEndAt,
-                  alertMode: t.alertMode,
-                  snoozeMinutes: t.snoozeMinutes,
-                  scheduledBackend: 'none',
-                };
-                next.push(nextOcc);
-                spawned.push(nextOcc);
+                const { dueDate, dueTime } = splitDueTimestamp(
+                  nextDueAt,
+                  Boolean(t.dueTime)
+                );
+                const alreadyExists =
+                  tasksRef.current.some(
+                    (other) =>
+                      !other.deletedAt &&
+                      other.seriesId === seriesId &&
+                      other.occurrenceDate === dueDate
+                  ) ||
+                  spawned.some(
+                    (other) =>
+                      other.seriesId === seriesId &&
+                      other.occurrenceDate === dueDate
+                  );
+                if (!alreadyExists) {
+                  const nextOcc: TaskItem = {
+                    id: generateUuid(),
+                    title: t.title,
+                    notes: t.notes,
+                    createdAt: now,
+                    updatedAt: now,
+                    listId: t.listId,
+                    dueDate,
+                    dueTime,
+                    repeat: t.repeat,
+                    repeatCustom: t.repeatCustom,
+                    repeatEndAt: t.repeatEndAt,
+                    seriesId,
+                    occurrenceDate: dueDate,
+                    alertMode: t.alertMode,
+                    snoozeMinutes: t.snoozeMinutes,
+                    scheduledBackend: 'none',
+                  };
+                  next.push(nextOcc);
+                  spawned.push(nextOcc);
+                }
               }
             }
           } else {
@@ -1188,7 +1314,8 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
       const now = Date.now();
       const twoHoursAgo = now - 2 * 60 * 60 * 1000;
       for (const t of tasksRef.current) {
-        if (t.completed) continue;
+        if (t.completedAt) continue;
+        const alertTs = resolveFireAt(t);
         if (t.snoozedUntil && t.snoozedUntil > now) {
           void RouseAlarmKit.startSnoozeLiveActivity(
             t.id,
@@ -1200,16 +1327,16 @@ export function TaskProvider({ children }: { children: React.ReactNode }) {
           );
         } else if (
           t.alertMode !== 'none' &&
-          t.dueAt &&
-          t.dueAt <= now &&
-          t.dueAt >= twoHoursAgo
+          alertTs &&
+          alertTs <= now &&
+          alertTs >= twoHoursAgo
         ) {
           void RouseAlarmKit.startSnoozeLiveActivity(
             t.id,
             t.title,
             t.notes ?? '',
             resolveListName(t),
-            t.dueAt,
+            alertTs,
             t.snoozeMinutes
           );
         }

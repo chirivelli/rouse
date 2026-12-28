@@ -80,7 +80,7 @@ export default function AllTasksScreen() {
                 variant="reminders"
                 accentColor={p.blue}
                 showDate
-                onToggle={() => handleToggle(t.id, t.completed, toggleComplete)}
+                onToggle={() => handleToggle(t.id, Boolean(t.completedAt), toggleComplete)}
                 onPress={() => router.push({ pathname: '/task/[id]', params: { id: t.id } })}
                 onSnooze={() => void snoozeTask(t.id)}
               />

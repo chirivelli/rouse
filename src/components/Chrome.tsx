@@ -307,7 +307,8 @@ export function Screen({
   onAdd?: () => void;
   dropDefaults?: {
     listId?: string;
-    dueAt?: number;
+    dueDate?: string;
+    dueTime?: string;
   };
   leftTarget?: ScreenLeftTarget;
   hideLeftTarget?: boolean;
@@ -1247,12 +1248,12 @@ export function Screen({
             style={[
               styles.dragTaskCheck,
               {
-                borderColor: taskDragOverlay.task.completed ? p.blue : p.checkbox,
-                backgroundColor: taskDragOverlay.task.completed ? p.blue : 'transparent',
+                borderColor: taskDragOverlay.task.completedAt ? p.blue : p.checkbox,
+                backgroundColor: taskDragOverlay.task.completedAt ? p.blue : 'transparent',
               },
             ]}
           >
-            {taskDragOverlay.task.completed ? (
+            {taskDragOverlay.task.completedAt ? (
               <AppIcon name="checkmark" size={12} color="#FFFFFF" weight="bold" />
             ) : null}
           </View>
@@ -1260,7 +1261,7 @@ export function Screen({
             <Text
               style={[
                 styles.dragTaskTitle,
-                { color: taskDragOverlay.task.completed ? p.inkTertiary : p.ink },
+                { color: taskDragOverlay.task.completedAt ? p.inkTertiary : p.ink },
               ]}
               numberOfLines={1}
             >

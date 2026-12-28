@@ -9,6 +9,7 @@ import { RemindersNavHeader } from '../components/RemindersTitleHeader';
 import { TaskRow } from '../components/TaskRow';
 import { useTasks } from '../store/taskStore';
 import { usePalette } from '../theme/theme';
+import { splitDueTimestamp } from '../utils/due';
 import { selectTomorrow } from '../utils/groups';
 import { useNow } from '../utils/useNow';
 import { useSessionCompleted } from '../utils/useSessionCompleted';
@@ -42,7 +43,8 @@ export default function TomorrowScreen() {
   const handleAdd = () => {
     const defaultDue = new Date(now + 24 * 60 * 60 * 1000);
     defaultDue.setHours(9, 0, 0, 0);
-    void startDraftTask({ dueAt: defaultDue.getTime() });
+    const { dueDate, dueTime } = splitDueTimestamp(defaultDue.getTime(), true);
+    void startDraftTask({ dueDate, dueTime });
   };
 
   return (
@@ -97,7 +99,7 @@ export default function TomorrowScreen() {
                 task={t}
                 variant="reminders"
                 accentColor={TOMORROW_ACCENT}
-                onToggle={() => handleToggle(t.id, t.completed, toggleComplete)}
+                onToggle={() => handleToggle(t.id, Boolean(t.completedAt), toggleComplete)}
                 onPress={() => router.push({ pathname: '/task/[id]', params: { id: t.id } })}
                 onSnooze={() => void snoozeTask(t.id)}
               />
@@ -108,7 +110,7 @@ export default function TomorrowScreen() {
                 task={draftTask}
                 variant="reminders"
                 accentColor={TOMORROW_ACCENT}
-                onToggle={() => handleToggle(draftTask.id, draftTask.completed, toggleComplete)}
+                onToggle={() => handleToggle(draftTask.id, Boolean(draftTask.completedAt), toggleComplete)}
                 onPress={() => router.push({ pathname: '/task/[id]', params: { id: draftTask.id } })}
                 onSnooze={() => void snoozeTask(draftTask.id)}
               />

@@ -18,6 +18,7 @@ import { AppIcon } from './AppIcon';
 import { useLists, useTaskActions, useTaskSettings } from '../store/taskStore';
 import { blueGradient, depth, type Palette, usePalette } from '../theme/theme';
 import type { AlertMode } from '../types/task';
+import { splitDueTimestamp } from '../utils/due';
 import {
   formatDueLabel,
   parseSmartTime,
@@ -155,11 +156,17 @@ export function QuickAddModal({
         : 'notification'
       : 'none';
 
+    const includeTime = manualDueAt !== undefined ? true : Boolean(detection?.hasExplicitTime);
+    const dueSchedule = effectiveDue !== undefined
+      ? splitDueTimestamp(effectiveDue, includeTime)
+      : undefined;
+
     await addTask({
       title: cleanTitle,
       notes: notes.trim() || undefined,
       listId,
-      dueAt: effectiveDue,
+      dueDate: dueSchedule?.dueDate,
+      dueTime: dueSchedule?.dueTime,
       alertMode,
       detectedPhrase: detection?.matchedText,
     });

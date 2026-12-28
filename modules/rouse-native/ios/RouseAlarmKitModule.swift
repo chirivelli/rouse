@@ -46,7 +46,8 @@ public class RouseAlarmKitModule: Module {
       notes: String,
       listName: String,
       timestampMs: Double,
-      snoozeMinutes: Int
+      snoozeMinutes: Int,
+      repeatWeekdays: [Int]?
     ) async throws -> [String: Any] in
       #if canImport(AlarmKit)
       if #available(iOS 26.0, *) {
@@ -110,9 +111,39 @@ public class RouseAlarmKitModule: Module {
           postAlert: snoozeSeconds
         )
 
+        let mappedWeekdays: [Locale.Weekday] = (repeatWeekdays ?? []).compactMap { day in
+          switch day {
+          case 0: return .sunday
+          case 1: return .monday
+          case 2: return .tuesday
+          case 3: return .wednesday
+          case 4: return .thursday
+          case 5: return .friday
+          case 6: return .saturday
+          default: return nil
+          }
+        }
+
+        let schedule: Alarm.Schedule
+        if !mappedWeekdays.isEmpty {
+          let comps = Calendar.current.dateComponents([.hour, .minute], from: fireDate)
+          let relativeTime = Alarm.Schedule.Relative.Time(
+            hour: comps.hour ?? 9,
+            minute: comps.minute ?? 0
+          )
+          schedule = .relative(
+            Alarm.Schedule.Relative(
+              time: relativeTime,
+              repeats: .weekly(mappedWeekdays)
+            )
+          )
+        } else {
+          schedule = .fixed(fireDate)
+        }
+
         let config = AlarmManager.AlarmConfiguration<RouseAlarmMetadata>(
           countdownDuration: countdownDuration,
-          schedule: .fixed(fireDate),
+          schedule: schedule,
           attributes: attributes,
           sound: .default
         )

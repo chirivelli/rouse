@@ -22,7 +22,7 @@ export interface PersistedSnapshot {
 /**
  * Storage boundary between TaskProvider and the backing store.
  * Currently implemented with AsyncStorage; can be swapped for a Drizzle
- * `expo-sqlite` / libSQL adapter without changing store or UI code.
+ * `expo-sqlite` / hosted database adapter without changing store or UI code.
  */
 export interface RouseRepository {
   loadAll(): Promise<PersistedSnapshot>;
@@ -47,8 +47,8 @@ function createStorageWriter<T>(key: string) {
       pendingValue = undefined;
       try {
         await AsyncStorage.setItem(key, JSON.stringify(value));
-      } catch {
-        // Ignore storage write error
+      } catch (err) {
+        console.error(`[RouseRepository] Failed to persist ${key}:`, err);
       }
     }
   };
@@ -93,7 +93,7 @@ export function createAsyncStorageRepository(): RouseRepository {
         AsyncStorage.multiRemove(LEGACY_STORAGE_KEYS).catch(() => undefined),
       ]);
 
-      const { tasks, lists, settings, tasksDirty, settingsDirty } =
+      const { tasks, lists, settings, tasksDirty, listsDirty, settingsDirty } =
         reconcileSnapshot(
           safeJsonParse(rawTasks),
           safeJsonParse(rawLists),
@@ -101,6 +101,7 @@ export function createAsyncStorageRepository(): RouseRepository {
         );
 
       if (tasksDirty) void writeTasks(tasks);
+      if (listsDirty) void writeLists(lists);
       if (settingsDirty) void writeSettings(settings);
 
       return { tasks, lists, settings };

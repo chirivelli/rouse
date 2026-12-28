@@ -1,9 +1,10 @@
 import { DEFAULT_ALL_DAY_MINUTES, type TaskItem } from '../types/task';
+import { dueToAlertTimestamp, dueToTimestamp } from './due';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function effectiveTime(task: TaskItem): number | undefined {
-  return task.snoozedUntil ?? task.dueAt;
+  return task.snoozedUntil ?? dueToTimestamp(task.dueDate, task.dueTime);
 }
 
 export function effectiveAlertTime(
@@ -11,13 +12,7 @@ export function effectiveAlertTime(
   defaultAllDayMinutes: number = DEFAULT_ALL_DAY_MINUTES
 ): number | undefined {
   if (task.snoozedUntil) return task.snoozedUntil;
-  if (!task.dueAt) return undefined;
-  if (task.hasTime === false) {
-    const d = new Date(task.dueAt);
-    d.setHours(Math.floor(defaultAllDayMinutes / 60), defaultAllDayMinutes % 60, 0, 0);
-    return d.getTime();
-  }
-  return task.dueAt;
+  return dueToAlertTimestamp(task.dueDate, task.dueTime, defaultAllDayMinutes);
 }
 
 export function startOfDay(ms: number): number {
@@ -26,8 +21,8 @@ export function startOfDay(ms: number): number {
 }
 
 const byTime = (a: TaskItem, b: TaskItem) => {
-  const aDateOnly = a.hasTime === false;
-  const bDateOnly = b.hasTime === false;
+  const aDateOnly = Boolean(a.dueDate && !a.dueTime);
+  const bDateOnly = Boolean(b.dueDate && !b.dueTime);
   if (aDateOnly && !bDateOnly) return -1;
   if (!aDateOnly && bDateOnly) return 1;
   return (effectiveTime(a) ?? 0) - (effectiveTime(b) ?? 0);
@@ -35,7 +30,7 @@ const byTime = (a: TaskItem, b: TaskItem) => {
 
 function isOpenOrRetained(t: TaskItem, retainIds?: ReadonlySet<string>): boolean {
   if (t.deletedAt) return false;
-  return !t.completed || Boolean(retainIds?.has(t.id));
+  return !t.completedAt || Boolean(retainIds?.has(t.id));
 }
 
 export function selectToday(
@@ -65,7 +60,7 @@ export function selectToday(
     const rawTime = effectiveTime(t);
     if (!rawTime || rawTime >= dayEnd) continue;
     const alertTime =
-      !t.snoozedUntil && t.hasTime === false
+      !t.snoozedUntil && Boolean(t.dueDate && !t.dueTime)
         ? effectiveAlertTime(t, defaultAllDayMinutes)!
         : rawTime;
     if (alertTime >= dayEnd) continue;
@@ -178,7 +173,7 @@ export function selectCompletedByDay(
 
   for (const t of tasks) {
     if (t.deletedAt) continue;
-    if (!t.completed && !retainIds?.has(t.id)) continue;
+    if (!t.completedAt && !retainIds?.has(t.id)) continue;
     const when = t.completedAt ?? t.createdAt;
     const key = startOfDay(when);
     const list = map.get(key) ?? [];
@@ -261,7 +256,7 @@ export function computeHomeCounts(
       deleted += 1;
       continue;
     }
-    if (t.completed) {
+    if (t.completedAt) {
       completed += 1;
       continue;
     }
@@ -277,7 +272,7 @@ export function computeHomeCounts(
     if (time) {
       if (time < tomorrowStart) {
         const alertTime =
-          !t.snoozedUntil && t.hasTime === false
+          !t.snoozedUntil && Boolean(t.dueDate && !t.dueTime)
             ? effectiveAlertTime(t, defaultAllDayMinutes)!
             : time;
         if (alertTime < tomorrowStart) {

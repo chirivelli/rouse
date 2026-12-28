@@ -462,17 +462,31 @@ function advanceOnce(
   }
 }
 
+const MAX_FAST_FORWARD_STEPS = 5000;
+
 /**
  * Computes the next scheduled due timestamp for a repeating task.
+ * Fast-forwards past `nowMs` when completing an overdue occurrence so missed
+ * days are skipped instead of spawning past-due copies.
  * Returns `undefined` if `repeatEndAt` is set and the next occurrence exceeds the end date.
  */
 export function computeNextOccurrence(
   dueAt: number,
   repeat: RepeatRule,
   custom?: CustomRepeatConfig,
-  repeatEndAt?: number
+  repeatEndAt?: number,
+  nowMs: number = Date.now()
 ): number | undefined {
-  const nextMs = advanceOnce(dueAt, repeat, custom);
+  let nextMs = advanceOnce(dueAt, repeat, custom);
+  let steps = 0;
+
+  while (nextMs <= nowMs && steps < MAX_FAST_FORWARD_STEPS) {
+    const advanced = advanceOnce(nextMs, repeat, custom);
+    if (advanced <= nextMs) break;
+    nextMs = advanced;
+    steps += 1;
+  }
+
   if (repeatEndAt !== undefined) {
     const endDate = new Date(repeatEndAt);
     endDate.setHours(23, 59, 59, 999);
@@ -481,4 +495,49 @@ export function computeNextOccurrence(
     }
   }
   return nextMs;
+}
+
+/**
+ * Maps a task's repeat rule to JS weekday indices (`0 = Sun .. 6 = Sat`) when
+ * it can be represented natively by iOS AlarmKit's `Alarm.Schedule.Relative.Recurrence.weekly`.
+ * Returns `undefined` for non-weekly cadences, `interval > 1`, or bounded `repeatEndAt` rules.
+ */
+export function resolveNativeWeeklyRepeatWeekdays(
+  repeat: RepeatRule | undefined,
+  custom: CustomRepeatConfig | undefined,
+  repeatEndAt: number | undefined,
+  referenceMs: number
+): number[] | undefined {
+  if (!repeat || repeatEndAt !== undefined) return undefined;
+
+  switch (repeat) {
+    case 'daily':
+      return [0, 1, 2, 3, 4, 5, 6];
+    case 'weekdays':
+      return [1, 2, 3, 4, 5];
+    case 'weekends':
+      return [0, 6];
+    case 'weekly':
+      return [new Date(referenceMs).getDay()];
+    case 'custom': {
+      const cfg = custom ?? DEFAULT_CUSTOM_REPEAT;
+      const interval = Math.max(1, Math.floor(cfg.interval || 1));
+      if (interval !== 1) return undefined;
+      if (cfg.frequency === 'daily') {
+        return [0, 1, 2, 3, 4, 5, 6];
+      }
+      if (cfg.frequency === 'weekly') {
+        const days =
+          cfg.daysOfWeek && cfg.daysOfWeek.length > 0
+            ? [...new Set(cfg.daysOfWeek)]
+                .filter((d) => d >= 0 && d <= 6)
+                .sort((a, b) => a - b)
+            : [new Date(referenceMs).getDay()];
+        return days.length > 0 ? days : undefined;
+      }
+      return undefined;
+    }
+    default:
+      return undefined;
+  }
 }

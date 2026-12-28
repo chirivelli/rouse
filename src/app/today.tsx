@@ -167,7 +167,7 @@ export default function TodayScreen() {
                       task={t}
                       variant="reminders"
                       accentColor={accentColor}
-                      onToggle={() => handleToggle(t.id, t.completed, toggleComplete)}
+                      onToggle={() => handleToggle(t.id, Boolean(t.completedAt), toggleComplete)}
                       onPress={() => open(t.id)}
                       onSnooze={() => void snoozeTask(t.id)}
                     />
@@ -181,7 +181,7 @@ export default function TodayScreen() {
                 task={draftTask}
                 variant="reminders"
                 accentColor={accentColor}
-                onToggle={() => handleToggle(draftTask.id, draftTask.completed, toggleComplete)}
+                onToggle={() => handleToggle(draftTask.id, Boolean(draftTask.completedAt), toggleComplete)}
                 onPress={() => open(draftTask.id)}
                 onSnooze={() => void snoozeTask(draftTask.id)}
               />

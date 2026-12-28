@@ -33,6 +33,7 @@ import {
   type CustomRepeatConfig,
   type RepeatRule,
 } from '../../types/task';
+import { dueToTimestamp, splitDueTimestamp } from '../../utils/due';
 import {
   DEFAULT_CUSTOM_REPEAT,
   formatRepeatLabel,
@@ -93,13 +94,17 @@ export default function TaskDetailScreen() {
 
   const [title, setTitle] = useState(task?.title ?? '');
   const [notes, setNotes] = useState(task?.notes ?? '');
-  const [dueAt, setDueAt] = useState<number | undefined>(
-    task?.snoozedUntil ?? task?.dueAt ?? (action === 'reschedule' ? Date.now() : undefined)
-  );
+  const initialDueMs =
+    task?.snoozedUntil ??
+    dueToTimestamp(task?.dueDate, task?.dueTime) ??
+    (action === 'reschedule' ? Date.now() : undefined);
+  const [dueAt, setDueAt] = useState<number | undefined>(initialDueMs);
   const [hasTime, setHasTime] = useState<boolean>(
-    task?.snoozedUntil || task?.dueAt
-      ? task.hasTime !== false
-      : action === 'reschedule'
+    task?.snoozedUntil
+      ? true
+      : task?.dueDate
+        ? Boolean(task.dueTime)
+        : action === 'reschedule'
   );
   const [urgent, setUrgent] = useState<boolean>(task?.alertMode === 'alarm');
   const [snoozeMinutes, setSnoozeMinutes] = useState<number>(
@@ -126,12 +131,16 @@ export default function TaskDetailScreen() {
       setTitle(task.title);
       setNotes(task.notes ?? '');
       setDueAt(
-        task.snoozedUntil ?? task.dueAt ?? (action === 'reschedule' ? Date.now() : undefined)
+        task.snoozedUntil ??
+          dueToTimestamp(task.dueDate, task.dueTime) ??
+          (action === 'reschedule' ? Date.now() : undefined)
       );
       setHasTime(
-        task.snoozedUntil || task.dueAt
-          ? task.hasTime !== false
-          : action === 'reschedule'
+        task.snoozedUntil
+          ? true
+          : task.dueDate
+            ? Boolean(task.dueTime)
+            : action === 'reschedule'
       );
       setUrgent(task.alertMode === 'alarm');
       setSnoozeMinutes(task.snoozeMinutes);
@@ -154,7 +163,7 @@ export default function TaskDetailScreen() {
     if (action === 'complete' && !handledComplete.current) {
       handledComplete.current = true;
       void (async () => {
-        if (!task.completed) {
+        if (!task.completedAt) {
           await toggleComplete(task.id);
         }
         if (router.canGoBack()) router.back();
@@ -176,11 +185,12 @@ export default function TaskDetailScreen() {
         ? 'alarm'
         : 'notification'
       : 'none';
+    const dueSchedule = dueAt !== undefined ? splitDueTimestamp(dueAt, hasTime) : undefined;
     await updateTask(task.id, {
       title: title.trim(),
       notes: notes.trim() || undefined,
-      dueAt,
-      hasTime: dueAt ? hasTime : undefined,
+      dueDate: dueSchedule?.dueDate,
+      dueTime: dueSchedule?.dueTime,
       repeat: dueAt ? repeat : undefined,
       repeatCustom: dueAt && repeat === 'custom' ? (repeatCustom ?? DEFAULT_CUSTOM_REPEAT) : undefined,
       repeatEndAt: dueAt && repeat ? repeatEndAt : undefined,
@@ -424,7 +434,7 @@ export default function TaskDetailScreen() {
           onToggleUrgent={handleToggleUrgent}
           onDateChange={handleDateValue}
           onTimeChange={handleTimeValue}
-          completed={task.completed}
+          completed={Boolean(task.completedAt)}
           onSnoozeNow={() => void handleSnoozeNow()}
           onDelete={handleDelete}
         />
@@ -468,7 +478,7 @@ export default function TaskDetailScreen() {
         onToggleUrgent={handleToggleUrgent}
         onDateChange={handleDateValue}
         onTimeChange={handleTimeValue}
-        completed={task.completed}
+        completed={Boolean(task.completedAt)}
         onSnoozeNow={() => void handleSnoozeNow()}
         onDelete={handleDelete}
       />

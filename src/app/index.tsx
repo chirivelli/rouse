@@ -367,7 +367,7 @@ export default function HomeScreen() {
   const shareList = (list: ListItem) => {
     void Haptics.selectionAsync();
     const listTasks = tasks.filter(
-      (t) => t.listId === list.id && !t.deletedAt && !t.completed
+      (t) => t.listId === list.id && !t.deletedAt && !t.completedAt
     );
     const body =
       listTasks.length > 0

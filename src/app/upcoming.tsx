@@ -13,6 +13,7 @@ import { RemindersNavHeader } from '../components/RemindersTitleHeader';
 import { TaskRow } from '../components/TaskRow';
 import { useTasks } from '../store/taskStore';
 import { type Palette, usePalette } from '../theme/theme';
+import { formatDueDate, splitDueTimestamp } from '../utils/due';
 import { effectiveTime, selectUpcoming, startOfDay } from '../utils/groups';
 import { useSessionCompleted } from '../utils/useSessionCompleted';
 
@@ -53,17 +54,17 @@ export default function UpcomingScreen() {
     insertBeforeTaskId?: string;
     insertAfterTaskId?: string;
     headingId?: string;
-  }): { dueAt?: number; hasTime?: boolean } => {
+  }): { dueDate?: string; dueTime?: string } => {
     const FIVE_MIN = 5 * 60 * 1000;
 
     if (slot.insertAfterTaskId) {
       const prevTask = tasks.find((t) => t.id === slot.insertAfterTaskId);
       const prevTime = prevTask ? effectiveTime(prevTask) : undefined;
       if (prevTask && prevTime) {
-        if (prevTask.hasTime === false) {
-          return { dueAt: startOfDay(prevTime), hasTime: false };
+        if (prevTask.dueDate && !prevTask.dueTime) {
+          return { dueDate: formatDueDate(prevTime) };
         }
-        return { dueAt: prevTime + FIVE_MIN, hasTime: true };
+        return splitDueTimestamp(prevTime + FIVE_MIN, true);
       }
     }
 
@@ -75,20 +76,20 @@ export default function UpcomingScreen() {
             const prevTask = g.items[idx - 1];
             const prevTime = effectiveTime(prevTask);
             if (prevTime) {
-              if (prevTask.hasTime === false) {
-                return { dueAt: startOfDay(g.key), hasTime: false };
+              if (prevTask.dueDate && !prevTask.dueTime) {
+                return { dueDate: formatDueDate(g.key) };
               }
-              return { dueAt: prevTime + FIVE_MIN, hasTime: true };
+              return splitDueTimestamp(prevTime + FIVE_MIN, true);
             }
           }
-          return { dueAt: startOfDay(g.key), hasTime: false };
+          return { dueDate: formatDueDate(g.key) };
         }
       }
     }
 
     const dayKey = slot.headingId ? Number(slot.headingId) : NaN;
     if (!Number.isNaN(dayKey) && dayKey > 0) {
-      return { dueAt: startOfDay(dayKey), hasTime: false };
+      return { dueDate: formatDueDate(dayKey) };
     }
 
     return {};
@@ -104,8 +105,8 @@ export default function UpcomingScreen() {
       onListDrop={(slot) => {
         const schedule = resolveDropSchedule(slot);
         void startDraftTask({
-          dueAt: schedule.dueAt,
-          hasTime: schedule.hasTime,
+          dueDate: schedule.dueDate,
+          dueTime: schedule.dueTime,
           insertBeforeTaskId: slot.insertBeforeTaskId,
           insertAfterTaskId: slot.insertAfterTaskId,
         });
@@ -121,22 +122,10 @@ export default function UpcomingScreen() {
         const currentTime = effectiveTime(task);
         if (currentTime && startOfDay(currentTime) === targetDayKey) return;
 
-        let nextDueAt: number;
-        if (task.hasTime === false) {
-          nextDueAt = targetDayKey;
-        } else {
-          const targetDate = new Date(targetDayKey);
-          const source = new Date(currentTime ?? targetDayKey);
-          targetDate.setHours(
-            source.getHours(),
-            source.getMinutes(),
-            source.getSeconds(),
-            source.getMilliseconds()
-          );
-          nextDueAt = targetDate.getTime();
-        }
-
-        void updateTask(task.id, { dueAt: nextDueAt });
+        void updateTask(task.id, {
+          dueDate: formatDueDate(targetDayKey),
+          dueTime: task.dueTime,
+        });
       }}
     >
       <RemindersNavHeader title="Upcoming" color={accentColor} />
@@ -178,7 +167,7 @@ export default function UpcomingScreen() {
             variant="reminders"
             accentColor={accentColor}
             onToggle={() =>
-              handleToggle(floatingDraft.id, floatingDraft.completed, toggleComplete)
+              handleToggle(floatingDraft.id, Boolean(floatingDraft.completedAt), toggleComplete)
             }
             onPress={() =>
               router.push({ pathname: '/task/[id]', params: { id: floatingDraft.id } })
@@ -206,7 +195,7 @@ export default function UpcomingScreen() {
                   variant="reminders"
                   accentColor={accentColor}
                   sectionId={String(g.key)}
-                  onToggle={() => handleToggle(t.id, t.completed, toggleComplete)}
+                  onToggle={() => handleToggle(t.id, Boolean(t.completedAt), toggleComplete)}
                   onPress={() => router.push({ pathname: '/task/[id]', params: { id: t.id } })}
                 />
               ))}

@@ -5,6 +5,8 @@ import RouseAlarmKit, {
   type AlarmKitAuthStatus,
 } from '../../modules/rouse-native';
 import type { AlarmDeliveryBackend, TaskItem } from '../types/task';
+import { dueToAlertTimestamp, splitDueTimestamp } from '../utils/due';
+import { resolveNativeWeeklyRepeatWeekdays } from '../utils/repeat';
 
 export const TASK_ALERT_CATEGORY = 'ROUSE_TASK_ALERT';
 export const ACTION_SNOOZE = 'ROUSE_SNOOZE';
@@ -135,13 +137,26 @@ export async function scheduleTaskAlert(
 ): Promise<ScheduleResult> {
   await cancelTaskAlerts(task);
 
-  const targetTime = fireTimestampMs ?? task.snoozedUntil ?? task.dueAt;
-  if (task.completed || task.alertMode === 'none' || !targetTime) {
+  const targetTime =
+    fireTimestampMs ??
+    task.snoozedUntil ??
+    dueToAlertTimestamp(task.dueDate, task.dueTime);
+  if (task.completedAt || task.alertMode === 'none' || !targetTime) {
     return { backend: 'none' };
   }
 
-  // Only schedule future alerts
-  if (targetTime <= Date.now() + 1000) {
+  const repeatWeekdays = !task.snoozedUntil
+    ? resolveNativeWeeklyRepeatWeekdays(
+        task.repeat,
+        task.repeatCustom,
+        task.repeatEndAt,
+        targetTime
+      )
+    : undefined;
+
+  // Non-repeating alerts only schedule in the future; native repeating schedules
+  // automatically fire on the next matching day/time even when currently overdue.
+  if (!repeatWeekdays && targetTime <= Date.now() + 1000) {
     return { backend: 'none' };
   }
 
@@ -164,7 +179,8 @@ export async function scheduleTaskAlert(
           task.notes ?? '',
           listName,
           targetTime,
-          snoozeMinutes
+          snoozeMinutes,
+          repeatWeekdays ?? null
         );
         if (scheduled) {
           return {
@@ -188,6 +204,30 @@ export async function scheduleTaskAlert(
       }
     }
 
+    const fireDate = new Date(targetTime);
+    let trigger: Notifications.NotificationTriggerInput;
+    if (repeatWeekdays && repeatWeekdays.length === 7) {
+      trigger = {
+        type: Notifications.SchedulableTriggerInputTypes.DAILY,
+        hour: fireDate.getHours(),
+        minute: fireDate.getMinutes(),
+      };
+    } else if (repeatWeekdays && repeatWeekdays.length === 1) {
+      trigger = {
+        type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
+        weekday: repeatWeekdays[0] + 1,
+        hour: fireDate.getHours(),
+        minute: fireDate.getMinutes(),
+      };
+    } else if (targetTime > Date.now() + 1000) {
+      trigger = {
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: fireDate,
+      };
+    } else {
+      return { backend: 'none' };
+    }
+
     const notificationId = await Notifications.scheduleNotificationAsync({
       content: {
         title: task.title,
@@ -205,10 +245,7 @@ export async function scheduleTaskAlert(
           alertMode: task.alertMode,
         },
       },
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.DATE,
-        date: new Date(targetTime),
-      },
+      trigger,
     });
 
     return {
@@ -224,13 +261,16 @@ export async function scheduleTestAlarm(snoozeMinutes: number): Promise<{
   backend: AlarmDeliveryBackend;
   fireAt: number;
 }> {
-  const fireAt = Date.now() + 10_000;
+  const now = Date.now();
+  const fireAt = now + 10_000;
+  const { dueDate, dueTime } = splitDueTimestamp(fireAt, true);
   const testTask: TaskItem = {
-    id: `test-${Date.now()}`,
+    id: `test-${now}`,
     title: `Rouse test alarm (${snoozeMinutes}m snooze)`,
-    completed: false,
-    createdAt: Date.now(),
-    dueAt: fireAt,
+    createdAt: now,
+    updatedAt: now,
+    dueDate,
+    dueTime,
     alertMode: 'alarm',
     snoozeMinutes,
   };

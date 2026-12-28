@@ -59,7 +59,7 @@ type DrizzleToDomain<
       : never]?: Exclude<TRow[K], null>;
 };
 
-export type ListItem = DrizzleToDomain<ListRow, 'sortOrder', 'pinned'>;
+export type ListItem = DrizzleToDomain<ListRow, 'sortOrder'>;
 
 export type TaskItem = DrizzleToDomain<
   TaskRow,
@@ -75,4 +75,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   smartTimeDetectionEnabled: true,
   hapticsEnabled: true,
   smartLists: DEFAULT_SMART_LISTS,
+  updatedAt: 0,
 };

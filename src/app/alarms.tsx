@@ -89,7 +89,7 @@ export default function AlarmsScreen() {
                 variant="reminders"
                 accentColor={accentColor}
                 showDate
-                onToggle={() => handleToggle(t.id, t.completed, toggleComplete)}
+                onToggle={() => handleToggle(t.id, Boolean(t.completedAt), toggleComplete)}
                 onPress={() => router.push({ pathname: '/task/[id]', params: { id: t.id } })}
                 onSnooze={() => void snoozeTask(t.id)}
               />
@@ -101,7 +101,7 @@ export default function AlarmsScreen() {
                 variant="reminders"
                 accentColor={accentColor}
                 showDate
-                onToggle={() => handleToggle(draftTask.id, draftTask.completed, toggleComplete)}
+                onToggle={() => handleToggle(draftTask.id, Boolean(draftTask.completedAt), toggleComplete)}
                 onPress={() => router.push({ pathname: '/task/[id]', params: { id: draftTask.id } })}
                 onSnooze={() => void snoozeTask(draftTask.id)}
               />

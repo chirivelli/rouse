@@ -48,7 +48,7 @@ export default function ListScreen() {
     const listTasks = tasks.filter((t) => t.listId === id && !t.deletedAt);
     return listTasks.filter((t) => {
       if (showCompleted) return true;
-      return !t.completed || retainedIds.has(t.id);
+      return !t.completedAt || retainedIds.has(t.id);
     });
   }, [tasks, id, showCompleted, retainedIds]);
 
@@ -187,7 +187,7 @@ export default function ListScreen() {
                 accentColor={accentColor}
                 hideContext
                 showDate
-                onToggle={() => toggleListTask(t.id, t.completed)}
+                onToggle={() => toggleListTask(t.id, Boolean(t.completedAt))}
                 onPress={() =>
                   router.push({ pathname: '/task/[id]', params: { id: t.id } })
                 }

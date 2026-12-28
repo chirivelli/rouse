@@ -23,6 +23,12 @@ import {
 } from '../store/taskStore';
 import { depth, type Palette, usePalette } from '../theme/theme';
 import type { AlertMode, CustomRepeatConfig, RepeatRule, TaskItem } from '../types/task';
+import {
+  dueToTimestamp,
+  formatDueDate,
+  formatDueTime,
+  splitDueTimestamp,
+} from '../utils/due';
 import { effectiveAlertTime, effectiveTime, startOfDay } from '../utils/groups';
 import { formatRepeatLabel } from '../utils/repeat';
 import {
@@ -140,8 +146,9 @@ export function TaskRow({
       patch.notes = trimmedNotes;
     }
     if (det) {
-      patch.dueAt = det.dueAt;
-      patch.hasTime = det.hasExplicitTime;
+      const split = splitDueTimestamp(det.dueAt, det.hasExplicitTime);
+      patch.dueDate = split.dueDate;
+      patch.dueTime = split.dueTime;
       if (task.alertMode === 'none') {
         patch.alertMode = det.hasExplicitTime
           ? settings.defaultAlertMode
@@ -246,13 +253,14 @@ export function TaskRow({
     return undefined;
   }, [hideContext, task.listId, listsById]);
 
-  const hasDueOrSnooze = !task.completed && Boolean(task.dueAt || task.snoozedUntil);
+  const isCompleted = Boolean(task.completedAt);
+  const hasDueOrSnooze = !isCompleted && Boolean(task.dueDate || task.snoozedUntil);
   const now = useNow(15_000, hasDueOrSnooze);
   const time = effectiveTime(task);
   const alertTime = effectiveAlertTime(task, settings.defaultAllDayMinutes);
-  const taskHasTime = task.hasTime !== false;
-  const overdue = !task.completed && Boolean(alertTime && alertTime < now);
-  const snoozed = !task.completed && Boolean(task.snoozedUntil && task.snoozedUntil > now);
+  const taskHasTime = Boolean(task.snoozedUntil || task.dueTime);
+  const overdue = !isCompleted && Boolean(alertTime && alertTime < now);
+  const snoozed = !isCompleted && Boolean(task.snoozedUntil && task.snoozedUntil > now);
 
   const expandThis = (e?: { stopPropagation?: () => void }) => {
     e?.stopPropagation?.();
@@ -312,16 +320,17 @@ export function TaskRow({
   const toggleUrgentInline = () => {
     if (task.alertMode === 'alarm') {
       void updateTask(task.id, {
-        alertMode: task.dueAt ? 'notification' : 'none',
+        alertMode: task.dueDate ? 'notification' : 'none',
       });
       return;
     }
     const patch: Parameters<typeof updateTask>[1] = { alertMode: 'alarm' };
-    if (!task.dueAt) {
+    if (!task.dueDate) {
       const soon = new Date(Date.now() + 60 * 60 * 1000);
       soon.setSeconds(0, 0);
-      patch.dueAt = soon.getTime();
-      patch.hasTime = true;
+      const split = splitDueTimestamp(soon.getTime(), true);
+      patch.dueDate = split.dueDate;
+      patch.dueTime = split.dueTime;
     }
     void updateTask(task.id, patch);
   };
@@ -329,38 +338,40 @@ export function TaskRow({
   const setDateInline = (nextDueAt: number | undefined, keepTime: boolean) => {
     if (nextDueAt === undefined) {
       void updateTask(task.id, {
-        dueAt: undefined,
-        hasTime: false,
+        dueDate: undefined,
+        dueTime: undefined,
         repeat: undefined,
         alertMode: 'none',
       });
       return;
     }
+    const split = splitDueTimestamp(nextDueAt, keepTime);
     void updateTask(task.id, {
-      dueAt: nextDueAt,
-      hasTime: keepTime,
+      dueDate: split.dueDate,
+      dueTime: split.dueTime,
       alertMode: task.alertMode === 'alarm' ? 'alarm' : 'notification',
     });
   };
 
   const setTimeInline = (hours: number, minutes: number) => {
-    const base = task.dueAt ? new Date(task.dueAt) : new Date();
+    const existingMs = dueToTimestamp(task.dueDate, task.dueTime);
+    const base = existingMs ? new Date(existingMs) : new Date();
     base.setHours(hours, minutes, 0, 0);
-    if (!task.dueAt && base.getTime() < Date.now()) {
+    if (!task.dueDate && base.getTime() < Date.now()) {
       base.setDate(base.getDate() + 1);
     }
     void updateTask(task.id, {
-      dueAt: base.getTime(),
-      hasTime: true,
+      dueDate: formatDueDate(base),
+      dueTime: formatDueTime(base),
       alertMode: task.alertMode === 'alarm' ? 'alarm' : 'notification',
     });
   };
 
   const clearTimeInline = () => {
-    if (!task.dueAt) return;
+    if (!task.dueDate) return;
     void updateTask(task.id, {
-      dueAt: startOfDay(task.dueAt),
-      hasTime: false,
+      dueDate: task.dueDate,
+      dueTime: undefined,
     });
   };
 
@@ -370,11 +381,9 @@ export function TaskRow({
       repeatCustom: rule === 'custom' ? task.repeatCustom : undefined,
       repeatEndAt: rule ? task.repeatEndAt : undefined,
     };
-    if (rule && !task.dueAt) {
-      const today = new Date();
-      today.setHours(9, 0, 0, 0);
-      patch.dueAt = today.getTime();
-      patch.hasTime = false;
+    if (rule && !task.dueDate) {
+      patch.dueDate = formatDueDate(new Date());
+      patch.dueTime = undefined;
       patch.alertMode = task.alertMode === 'alarm' ? 'alarm' : 'notification';
     }
     void updateTask(task.id, patch);
@@ -385,11 +394,9 @@ export function TaskRow({
       repeat: 'custom',
       repeatCustom: cfg,
     };
-    if (!task.dueAt) {
-      const today = new Date();
-      today.setHours(9, 0, 0, 0);
-      patch.dueAt = today.getTime();
-      patch.hasTime = false;
+    if (!task.dueDate) {
+      patch.dueDate = formatDueDate(new Date());
+      patch.dueTime = undefined;
       patch.alertMode = task.alertMode === 'alarm' ? 'alarm' : 'notification';
     }
     void updateTask(task.id, patch);
@@ -400,10 +407,12 @@ export function TaskRow({
     const patch: Parameters<typeof updateTask>[1] = {
       alertMode: enabled ? 'alarm' : 'notification',
     };
-    if (!task.dueAt) {
+    if (!task.dueDate) {
       const soon = new Date(Date.now() + 60 * 60 * 1000);
       soon.setSeconds(0, 0);
-      patch.dueAt = soon.getTime();
+      const split = splitDueTimestamp(soon.getTime(), true);
+      patch.dueDate = split.dueDate;
+      patch.dueTime = split.dueTime;
     }
     void updateTask(task.id, patch);
   };
@@ -428,7 +437,7 @@ export function TaskRow({
         : showDate || differentDay
           ? formatDueLabel(time)
           : formatTimeShort(time);
-      const color = task.completed ? mutedColor : overdue ? p.danger : mutedColor;
+      const color = isCompleted ? mutedColor : overdue ? p.danger : mutedColor;
       remindersMeta = (
         <View style={s.remindersMetaRow}>
           <Text style={[s.remindersMetaText, { color }]}>
@@ -542,12 +551,12 @@ export function TaskRow({
           >
             <View style={s.remindersCheck}>
               <Checkbox
-                checked={task.completed}
+                checked={isCompleted}
                 onPress={onToggle}
                 variant="circle"
                 size={22}
                 accentColor={resolvedAccent}
-                label={`${task.completed ? 'Reopen' : 'Complete'} ${task.title}`}
+                label={`${isCompleted ? 'Reopen' : 'Complete'} ${task.title}`}
               />
             </View>
             <View style={s.remindersBody}>
@@ -569,7 +578,7 @@ export function TaskRow({
                   onSubmitEditing={commitAndClose}
                   style={[
                     s.remindersInlineTitle,
-                    !expanded && task.completed && { color: p.inkTertiary },
+                    !expanded && isCompleted && { color: p.inkTertiary },
                   ]}
                 >
                   {displayTitle.length > 0
@@ -730,12 +739,12 @@ export function TaskRow({
           <View style={s.cardTop}>
             <View style={s.check}>
               <Checkbox
-                checked={task.completed}
+                checked={isCompleted}
                 onPress={onToggle}
                 variant={isReminders ? 'circle' : 'square'}
                 size={isReminders ? 22 : 20}
                 accentColor={resolvedAccent}
-                label={`${task.completed ? 'Reopen' : 'Complete'} ${task.title}`}
+                label={`${isCompleted ? 'Reopen' : 'Complete'} ${task.title}`}
               />
             </View>
             <View style={s.cardInputs}>
@@ -869,7 +878,7 @@ export function TaskRow({
 
     if (isReminders) {
       const remindersMuted = '#8E8E93';
-      const color = task.completed
+      const color = isCompleted
         ? remindersMuted
         : overdue
           ? p.danger
@@ -898,7 +907,7 @@ export function TaskRow({
         </View>
       );
     } else {
-      const color = task.completed
+      const color = isCompleted
         ? p.inkTertiary
         : overdue
           ? p.danger
@@ -960,12 +969,12 @@ export function TaskRow({
       >
       <View style={isReminders ? s.remindersCheck : s.check}>
         <Checkbox
-          checked={task.completed}
+          checked={isCompleted}
           onPress={onToggle}
           variant={isReminders ? 'circle' : 'square'}
           size={isReminders ? 22 : 20}
           accentColor={resolvedAccent}
-          label={`${task.completed ? 'Reopen' : 'Complete'} ${task.title}`}
+          label={`${isCompleted ? 'Reopen' : 'Complete'} ${task.title}`}
         />
       </View>
       <View style={isReminders ? s.remindersBody : s.body}>
@@ -973,7 +982,7 @@ export function TaskRow({
           <Text
             style={[
               isReminders ? s.remindersTitle : s.title,
-              task.completed && { color: p.inkTertiary },
+              isCompleted && { color: p.inkTertiary },
             ]}
             numberOfLines={2}
           >

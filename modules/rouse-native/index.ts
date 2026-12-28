@@ -59,7 +59,8 @@ export const RouseAlarmKit = {
     notes: string,
     listName: string,
     timestampMs: number,
-    snoozeMinutes: number
+    snoozeMinutes: number,
+    repeatWeekdays?: number[] | null
   ): Promise<ScheduledNativeAlarm | null> {
     if (!nativeModule) {
       return null;
@@ -71,7 +72,8 @@ export const RouseAlarmKit = {
       notes,
       listName,
       timestampMs,
-      snoozeMinutes
+      snoozeMinutes,
+      repeatWeekdays ?? null
     );
   },
 
