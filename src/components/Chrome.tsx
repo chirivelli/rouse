@@ -40,6 +40,7 @@ import { blueGradient, depth, type Palette, usePalette } from '../theme/theme';
 import type { TaskItem } from '../types/task';
 import { AppIcon, type IconName } from './AppIcon';
 import { QuickAddModal } from './QuickAddModal';
+import { closeActiveSwipeRow } from './SwipeToDeleteRow';
 
 export type { IconName };
 
@@ -218,6 +219,10 @@ export function TaskScrollView({
           keyboardShouldPersistTaps="always"
           showsVerticalScrollIndicator={false}
           scrollEventThrottle={16}
+          onScrollBeginDrag={(e) => {
+            closeActiveSwipeRow();
+            rest.onScrollBeginDrag?.(e);
+          }}
           onScroll={(e) => {
             scrollYRef.current = e.nativeEvent.contentOffset.y;
             rest.onScroll?.(e);

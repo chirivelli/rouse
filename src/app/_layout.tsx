@@ -1,6 +1,7 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React from 'react';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { TaskProvider } from '../store/taskStore';
@@ -18,8 +19,9 @@ export default function RootLayout() {
   const homeBg = p.scheme === 'dark' ? '#000000' : '#F2F2F7';
 
   return (
-    <SafeAreaProvider>
-      <ThemeProvider value={p.scheme === 'dark' ? DarkTheme : DefaultTheme}>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <ThemeProvider value={p.scheme === 'dark' ? DarkTheme : DefaultTheme}>
         <TaskProvider>
           <StatusBar style="auto" />
           <Stack
@@ -65,5 +67,6 @@ export default function RootLayout() {
         </TaskProvider>
       </ThemeProvider>
     </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

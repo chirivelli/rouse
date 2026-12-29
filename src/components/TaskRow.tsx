@@ -43,6 +43,7 @@ import { Checkbox } from './Checkbox';
 import { useDropRowRegistration, useEnsureVisible, useTaskDrag } from './Chrome';
 import { CustomRepeatModal } from './CustomRepeatModal';
 import { RemindersPillBar } from './RemindersPillBar';
+import { closeActiveSwipeRow, SwipeToDeleteRow } from './SwipeToDeleteRow';
 
 interface TaskRowProps {
   task: TaskItem;
@@ -264,6 +265,7 @@ export function TaskRow({
 
   const expandThis = (e?: { stopPropagation?: () => void }) => {
     e?.stopPropagation?.();
+    closeActiveSwipeRow();
     if (isReminders) {
       // Transfer iOS first responder synchronously BEFORE the previous row collapses
       // so the keyboard never drops & reopens when switching between tasks.
@@ -292,6 +294,16 @@ export function TaskRow({
     const isEmptyDraft = draftTaskId === task.id && !draftTitleRef.current.trim();
     void deleteTask(task.id, isEmptyDraft ? { permanent: true } : undefined);
   };
+
+  const handleSwipeDelete = useCallback(() => {
+    Keyboard.dismiss();
+    clearDraftId(task.id);
+    if (expandedTaskId === task.id) {
+      setExpandedTaskId(null);
+    }
+    const isEmptyDraft = draftTaskId === task.id && !draftTitleRef.current.trim();
+    void deleteTask(task.id, isEmptyDraft ? { permanent: true } : undefined);
+  }, [clearDraftId, deleteTask, draftTaskId, expandedTaskId, setExpandedTaskId, task.id]);
 
   const showRowMenu = () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -508,6 +520,11 @@ export function TaskRow({
           opacity: isBeingDragged ? 0 : 1,
         }}
       >
+        <SwipeToDeleteRow
+          id={task.id}
+          disabled={expanded || isBeingDragged}
+          onDelete={handleSwipeDelete}
+        >
         <Animated.View
           style={[
             s.remindersRowWrap,
@@ -712,6 +729,7 @@ export function TaskRow({
             </View>
           </Pressable>
         </Animated.View>
+        </SwipeToDeleteRow>
 
         <CustomRepeatModal
           visible={customRepeatOpen}
@@ -946,6 +964,13 @@ export function TaskRow({
         opacity: isBeingDragged ? 0 : 1,
       }}
     >
+      <SwipeToDeleteRow
+        id={task.id}
+        disabled={isBeingDragged}
+        onDelete={handleSwipeDelete}
+        surfaceInsetHorizontal={isReminders ? 6 : 8}
+        surfaceBorderRadius={isReminders ? 22 : 10}
+      >
       <Pressable
         onPress={expandThis}
         onLongPress={
@@ -1002,6 +1027,7 @@ export function TaskRow({
         {meta}
       </View>
       </Pressable>
+      </SwipeToDeleteRow>
     </Animated.View>
   );
 }
